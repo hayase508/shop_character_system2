@@ -34,6 +34,7 @@ const touchText = {
     connected: "接続済み", reconnecting: "再接続中", select: "質問を選んでください",
     guiding: "ご案内中です", wait: "少々お待ちください", answering: "回答中です",
     sending: "送信中です", willAnswer: "回答します", busy: "鬼店員は接客中です",
+    queued: "質問を受け付けました", queuedMessage: "現在の案内が終わり次第、順番に回答します",
     retry: "少し待ってから、もう一度選んでください", sendFailed: "質問を送れませんでした",
     checkConnection: "接続を確認して、もう一度お試しください",
     disabled: "タッチパネルは無効です", checkSettings: "設定を確認してください",
@@ -49,6 +50,7 @@ const touchText = {
     connected: "Connected", reconnecting: "Reconnecting", select: "Please select a question",
     guiding: "The attendant is speaking", wait: "Please wait", answering: "Answering",
     sending: "Sending", willAnswer: "Here is the answer", busy: "The attendant is busy",
+    queued: "Question received", queuedMessage: "It will be answered after the current message",
     retry: "Please wait and try again", sendFailed: "Could not send the question",
     checkConnection: "Check the connection and try again",
     disabled: "Touch panel is disabled", checkSettings: "Please check the settings",
@@ -64,6 +66,7 @@ const touchText = {
     connected: "已连接", reconnecting: "正在重新连接", select: "请选择问题",
     guiding: "正在为您介绍", wait: "请稍候", answering: "正在回答",
     sending: "正在发送", willAnswer: "为您回答", busy: "鬼店员正在接待中",
+    queued: "已收到问题", queuedMessage: "当前介绍结束后将按顺序回答",
     retry: "请稍候再试", sendFailed: "问题发送失败",
     checkConnection: "请检查连接后重试", disabled: "触摸屏已停用",
     checkSettings: "请检查设置", setupFailed: "无法准备画面",
@@ -78,6 +81,7 @@ const touchText = {
     connected: "연결됨", reconnecting: "다시 연결 중", select: "질문을 선택해 주세요",
     guiding: "안내 중입니다", wait: "잠시 기다려 주세요", answering: "답변 중입니다",
     sending: "전송 중입니다", willAnswer: "답변해 드리겠습니다", busy: "도깨비 직원이 응대 중입니다",
+    queued: "질문을 접수했습니다", queuedMessage: "현재 안내가 끝나면 순서대로 답변합니다",
     retry: "잠시 후 다시 선택해 주세요", sendFailed: "질문을 전송하지 못했습니다",
     checkConnection: "연결을 확인하고 다시 시도해 주세요", disabled: "터치 패널이 비활성화되어 있습니다",
     checkSettings: "설정을 확인해 주세요", setupFailed: "화면을 준비하지 못했습니다",
@@ -92,6 +96,7 @@ const touchRuntime = {
   reconnectTimer: null,
   questions: [],
   language: "ja",
+  pendingQuestion: false,
 };
 
 function currentTouchText() {
@@ -155,7 +160,7 @@ function setButtonsEnabled(enabled) {
 }
 
 function canSubmitTouchQuestion() {
-  return touchRuntime.enabled && ["IDLE", "READY"].includes(touchRuntime.state);
+  return touchRuntime.enabled && !touchRuntime.pendingQuestion;
 }
 
 async function toggleTouchFullscreen() {
@@ -184,7 +189,10 @@ function renderState(state) {
   setButtonsEnabled(ready);
   touchElements.language.disabled = !["IDLE", "READY"].includes(state);
   if (touchElements.language.disabled) closeLanguageDialog();
-  if (ready) {
+  if (touchRuntime.pendingQuestion) {
+    touchElements.title.textContent = text.queued;
+    touchElements.message.textContent = text.queuedMessage;
+  } else if (["IDLE", "READY"].includes(state)) {
     touchElements.title.textContent = text.select;
     touchElements.message.textContent = "";
   } else if (state === "GREETING") {
@@ -216,6 +224,7 @@ function renderQuestions(questions) {
 async function submitQuestion(question) {
   if (!canSubmitTouchQuestion()) return;
   const text = currentTouchText();
+  touchRuntime.pendingQuestion = true;
   setButtonsEnabled(false);
   touchElements.title.textContent = text.sending;
   touchElements.message.textContent = question.label;
@@ -226,6 +235,7 @@ async function submitQuestion(question) {
     );
     if (!response.ok) {
       if (response.status === 409) {
+        touchRuntime.pendingQuestion = false;
         touchElements.title.textContent = text.busy;
         touchElements.message.textContent = text.retry;
         if (canSubmitTouchQuestion()) setButtonsEnabled(true);
@@ -233,10 +243,19 @@ async function submitQuestion(question) {
       }
       throw new Error(`Touch question failed: ${response.status}`);
     }
-    touchElements.title.textContent = text.willAnswer;
-    touchElements.message.textContent = question.label;
+    const result = await response.json();
+    touchRuntime.pendingQuestion = result.queued === true;
+    if (touchRuntime.pendingQuestion) {
+      touchElements.title.textContent = text.queued;
+      touchElements.message.textContent = text.queuedMessage;
+    } else {
+      touchElements.title.textContent = text.willAnswer;
+      touchElements.message.textContent = question.label;
+      setButtonsEnabled(canSubmitTouchQuestion());
+    }
   } catch (error) {
     console.warn("[TOUCH]", error);
+    touchRuntime.pendingQuestion = false;
     touchElements.title.textContent = text.sendFailed;
     touchElements.message.textContent = text.checkConnection;
     if (canSubmitTouchQuestion()) setButtonsEnabled(true);
@@ -259,7 +278,11 @@ function connectTouchSocket() {
         renderState(payload.state);
       } else if (payload.type === "customer_detected") {
         renderState("GREETING");
+      } else if (payload.type === "touch_question_queued") {
+        touchRuntime.pendingQuestion = true;
+        renderState(payload.state || touchRuntime.state);
       } else if (payload.type === "touch_question_started") {
+        touchRuntime.pendingQuestion = false;
         renderState("THINKING");
       } else if (payload.type === "touch_answer_started") {
         renderState("SPEAKING");

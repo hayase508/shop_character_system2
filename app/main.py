@@ -407,6 +407,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail="The receptionist is busy") from exc
         return {
             "accepted": True,
+            "queued": result.get("queued", False),
             "question_id": result["question_id"],
             "question": result["question"],
             "answer": result["answer"],

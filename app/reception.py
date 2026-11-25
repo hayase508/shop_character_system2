@@ -41,6 +41,12 @@ class QuestionSession:
     touch_only: bool = False
 
 
+@dataclass(slots=True)
+class PendingTouchQuestion:
+    question_id: str
+    question: TouchQuestion
+
+
 class ReceptionController:
     IDLE = "IDLE"
     GREETING = "GREETING"
@@ -78,6 +84,8 @@ class ReceptionController:
         self._ready_timeout_task: asyncio.Task[None] | None = None
         self._session_timeout_task: asyncio.Task[None] | None = None
         self._speaking_timeout_task: asyncio.Task[None] | None = None
+        self._pending_touch: PendingTouchQuestion | None = None
+        self._pending_touch_task: asyncio.Task[None] | None = None
         self._last_assistance_at = float("-inf")
 
     async def process_face_encoding(self, encoding: Sequence[float]) -> dict[str, Any] | None:
@@ -213,9 +221,54 @@ class ReceptionController:
         return True
 
     async def answer_touch_question(self, question: TouchQuestion) -> dict[str, Any]:
-        """Start a prerecorded FAQ answer selected on the separate touch panel."""
+        """Answer now, or keep one touch question queued while the display is busy."""
         question_id = uuid.uuid4().hex
         async with self._lock:
+            if self._state not in {self.IDLE, self.READY}:
+                if self._pending_touch is not None:
+                    raise QuestionConflictError("a touch question is already queued")
+                pending = PendingTouchQuestion(question_id, question)
+                self._pending_touch = pending
+                self._pending_touch_task = asyncio.create_task(
+                    self._run_pending_touch_question(pending)
+                )
+                queued_payload = {
+                    "type": "touch_question_queued",
+                    "state": self._state,
+                    "question_id": question_id,
+                    "question_session_id": (
+                        self._question_session.session_id
+                        if self._question_session else None
+                    ),
+                    "question": question.label,
+                    "answer": question.answer,
+                    "answer_source": "touch_panel",
+                    "answer_language": question.language,
+                    "queued": True,
+                }
+            else:
+                queued_payload = None
+
+        if queued_payload is not None:
+            logger.info("[TOUCH] Question queued: %s", question.question_id)
+            await self.websocket_manager.broadcast(queued_payload)
+            return queued_payload
+
+        return await self._start_touch_answer(question, question_id)
+
+    async def _start_touch_answer(
+        self,
+        question: TouchQuestion,
+        question_id: str,
+        *,
+        from_queue: bool = False,
+    ) -> dict[str, Any]:
+        """Move an accepted touch question through THINKING into SPEAKING."""
+        async with self._lock:
+            if from_queue:
+                pending = self._pending_touch
+                if pending is None or pending.question_id != question_id:
+                    raise QuestionConflictError("queued touch question is stale")
             session = self._question_session
             if self._state == self.IDLE:
                 session = QuestionSession(
@@ -227,6 +280,9 @@ class ReceptionController:
                 self._question_session = session
             elif session is None or self._state != self.READY:
                 raise QuestionConflictError("touch question is not ready")
+            if from_queue:
+                self._pending_touch = None
+                self._pending_touch_task = None
             session.current_question_id = question_id
             self._state = self.THINKING
             self._cancel_task(self._ready_timeout_task)
@@ -274,6 +330,32 @@ class ReceptionController:
         logger.info("[STATE] SPEAKING")
         await self.websocket_manager.broadcast(answer_payload)
         return answer_payload
+
+    async def _run_pending_touch_question(self, pending: PendingTouchQuestion) -> None:
+        """Wait without interrupting the current greeting/answer, then respond."""
+        try:
+            while True:
+                await asyncio.sleep(0.05)
+                async with self._lock:
+                    if self._pending_touch is not pending:
+                        return
+                    can_start = (
+                        self._state in {self.IDLE, self.READY}
+                        and self.websocket_manager.display_ready()
+                    )
+                if not can_start:
+                    continue
+                try:
+                    await self._start_touch_answer(
+                        pending.question,
+                        pending.question_id,
+                        from_queue=True,
+                    )
+                    return
+                except QuestionConflictError:
+                    continue
+        except asyncio.CancelledError:
+            return
 
     async def start_assistance_prompt(self) -> bool:
         """Play one local prompt after browser-side speech-like sound detection."""
@@ -600,6 +682,10 @@ class ReceptionController:
 
     async def abort_active(self, reason: str = "display_disconnected") -> bool:
         async with self._lock:
+            if reason == "display_disconnected" and self._pending_touch is not None:
+                self._pending_touch = None
+                self._cancel_task(self._pending_touch_task)
+                self._pending_touch_task = None
             state = self._state
             greeting_id = self._current_greeting_id
             session_id = self._question_session.session_id if self._question_session else None
@@ -634,6 +720,7 @@ class ReceptionController:
             self._ready_timeout_task,
             self._session_timeout_task,
             self._speaking_timeout_task,
+            self._pending_touch_task,
         ):
             self._cancel_task(task)
         await self.question_answers.gemini.close()

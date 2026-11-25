@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
-from app.reception import ReceptionController
+from app.reception import QuestionConflictError, ReceptionController
 from app.question_service import (
     GEMINI_SYSTEM_INSTRUCTION,
     LOCAL_VOICE_LINES,
@@ -362,6 +362,67 @@ def test_touch_answer_opens_ready_window_then_returns_to_idle(tmp_path):
         await asyncio.sleep(0.04)
         assert manager.messages[-1]["state"] == "IDLE"
         assert (await controller.snapshot())["state"] == "IDLE"
+        await controller.close()
+
+    asyncio.run(scenario())
+
+
+def test_touch_question_queues_during_greeting_and_answers_afterward(tmp_path):
+    class FakeWebSocketManager:
+        def __init__(self):
+            self.messages = []
+
+        async def broadcast(self, payload):
+            self.messages.append(payload)
+            return 1
+
+        def display_ready(self):
+            return True
+
+    async def scenario():
+        manager = FakeWebSocketManager()
+        controller = ReceptionController(
+            SimpleNamespace(),
+            manager,
+            Settings(
+                database_path=tmp_path / "shop.db",
+                static_dir=tmp_path / "static",
+                camera_enabled=False,
+                question_input_mode="touch",
+                voicevox_enabled=False,
+                vad_resume_delay_ms=0,
+            ),
+        )
+        controller._state = controller.GREETING
+        first = get_touch_question("payment-method", "en")
+        second = get_touch_question("repeat-benefit", "en")
+        assert first is not None and second is not None
+
+        queued = await controller.answer_touch_question(first)
+        assert queued["type"] == "touch_question_queued"
+        assert queued["queued"] is True
+        with pytest.raises(QuestionConflictError):
+            await controller.answer_touch_question(second)
+
+        async with controller._lock:
+            controller._state = controller.IDLE
+
+        async def wait_for_answer():
+            while not any(
+                message.get("type") == "touch_answer_started"
+                for message in manager.messages
+            ):
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(wait_for_answer(), timeout=1)
+        assert [message["type"] for message in manager.messages[:3]] == [
+            "touch_question_queued",
+            "touch_question_started",
+            "touch_answer_started",
+        ]
+        answer = manager.messages[-1]
+        assert answer["question_id"] == queued["question_id"]
+        assert answer["answer_language"] == "en"
         await controller.close()
 
     asyncio.run(scenario())
