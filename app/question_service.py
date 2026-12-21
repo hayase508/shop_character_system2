@@ -20,25 +20,30 @@ LOCAL_VOICE_LINES: dict[str, str] = {
         "何かお困りでしょうか？"
         "タッチパネルから私に質問してくださいね。"
     ),
-    "discount-eligible": "はい。QRコードを精算機にかざすと、豚汁たまご定食が500円になります。",
+    "discount-eligible": "はい。QRコードを精算機にかざすと、本日のお食事が500円になります。",
     "discount-ineligible": "本日は60日以内の特典対象ではないようです。詳しくはスタッフにお尋ねください。",
     "pork-soup-refill": "はい。豚汁はお代わり自由です。",
     "egg-refill": "たまごもお代わり自由です。",
     "rice-refill": "ご飯もお代わり自由です。",
     "drink-refill": "飲み物もお代わり自由です。",
     "drink-price": "コーヒーやお茶などのお飲み物は500円です。",
-    "meal-price": "豚汁たまご定食は1,200円です。",
+    "meal-price": "本日のお食事は1,200円です。",
+    "meal-pricing": "本日のお食事はお代わり自由で、初回来店時のみ1200円です。料金支払い後に発行されるQRコードをお持ちになると、60日以内なら本日のお食事が500円になります。",
     "repeat-benefit": (
-        "前回の来店で定食を注文するとQRコードが発行されます。"
+        "前回の来店で「本日のお食事」を注文するとQRコードが発行されます。"
         "60日以内に再びご来店いただき、メニューを注文する際に"
-        "QRコードをかざすと定食が500円になります。"
+        "QRコードをかざすと本日のお食事が500円になります。"
     ),
     "payment-method": (
         "こちらの画面からメニューを選択し、"
         "下の精算機に現金を投入してください。"
     ),
+    "set-meal": "配膳はセルフサービスでお代わり自由です。精算機で料金支払い後、こちらのテーブルからお取りください。",
+    "dining-area": "テラス席と手前のログハウス二棟をお使いください。水や醬油などの調味料もご自由にお使いください。",
+    "drink-guide": "ドリンクバーは500円でお代わり自由です。料金支払い後にカップディスペンサーからコップを取り、こちらのドリンクバーをお使いください。",
     "meal-refills": (
-        "当店ではお代わり自由の豚汁たまご定食とドリンクバーがございます。"
+        "お代わり自由の本日のお食事は1200円、"
+        "ドリンクバーは500円でご利用いただけます。"
     ),
     "self-service": "配膳はセルフサービスです。よろしくお願いいたします。",
     "ask-staff": "お答えできません。詳しくはスタッフにお尋ねください。",
@@ -51,7 +56,7 @@ LOCAL_VOICE_LINES: dict[str, str] = {
 GEMINI_SYSTEM_INSTRUCTION = """「いちごうカフェ」の親しみやすい鬼店員として日本語で答える。
 すべての回答を丁寧な「です・ます調」に統一する。「じゃ」「じゃぞ」「だぞ」などの尊大な語尾は禁止。
 音声用の回答本文一文だけを原則50文字以内、最長80文字で返す。前置き、引用符、箇条書き、注釈、文字数報告は禁止。
-確定情報：豚汁たまご定食1,200円。豚汁・たまご・ご飯はお代わり自由。飲み物は500円でお代わり自由。2回目以降かつ前回来店から60日以内は、配布済みQRコードを精算機にかざすと定食500円。配膳はセルフサービス。
+確定情報：本日のお食事1,200円。豚汁・たまご・ご飯はお代わり自由。飲み物は500円でお代わり自由。2回目以降かつ前回来店から60日以内は、配布済みQRコードを精算機にかざすと本日のお食事500円。配膳はセルフサービス。
 料金・割引条件を変更しない。不明な営業時間、定休日、アレルギー、原材料、支払い、在庫、駐車場は推測せず「スタッフにお尋ねください」と答える。顔・顧客・来店履歴は推測しない。"""
 
 
@@ -96,7 +101,7 @@ class TouchQuestion:
 TOUCH_QUESTIONS: tuple[TouchQuestion, ...] = (
     TouchQuestion(
         "payment-method",
-        "支払方法を知りたい",
+        "支払方法は？",
         "payment-method",
         "payment",
         "支払方法",
@@ -106,21 +111,34 @@ TOUCH_QUESTIONS: tuple[TouchQuestion, ...] = (
     ),
     TouchQuestion(
         "repeat-benefit",
-        "再来店特典とは",
-        "repeat-benefit",
+        "料金について",
+        "meal-pricing",
         "benefit",
         "再来店特典",
         "/static/images/revisit-benefit.png",
         "portrait",
         "60日以内の再来店特典のご案内",
     ),
-    TouchQuestion("meal-info", "お食事", "meal-refills", "food", "お食事"),
+    TouchQuestion("meal-info", "お食事は？", "meal-refills", "food", "メニュー"),
 )
 TOUCH_QUESTION_BY_ID = {question.question_id: question for question in TOUCH_QUESTIONS}
+
+FOOD_OPTIONS = (
+    TouchQuestion("set-meal", "本日のお食事について", "set-meal", "food", "メニュー",
+                  "/static/images/serving-table.png", "landscape", "セルフサービスの配膳テーブル"),
+    TouchQuestion("drink-bar", "ドリンクバーについて", "drink-guide", "food", "メニュー",
+                  "/static/images/drink-station.jpg", "landscape", "左はカップディスペンサー、右はドリンクバー"),
+    TouchQuestion("dining-area", "どこで食べる？", "dining-area", "food", "メニュー",
+                  "/static/images/dining-cabins.jpg", "landscape", "手前のログハウス二棟"),
+)
+TOUCH_QUESTION_BY_ID.update({q.question_id: q for q in FOOD_OPTIONS})
 
 SUPPORTED_TOUCH_LANGUAGES = ("ja", "en", "zh", "ko")
 TOUCH_QUESTION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
     "en": {
+        "dining-area": {"label": "Where can I eat?", "answer": "You can eat on the terrace or in either of the two log cabins in front. Please help yourself to water and condiments such as soy sauce.", "display_image_alt": "The two log cabins in front"},
+        "set-meal": {"label": "About today’s meal", "answer": "Meals are self-service with unlimited refills. After paying at the payment machine, please help yourself at this table.", "display_image_alt": "Serving table"},
+        "drink-bar": {"label": "About the drink bar", "answer": "The drink bar is 500 yen with unlimited refills. After paying, take a cup from the cup dispenser and help yourself at the drink bar."},
         "payment-method": {
             "label": "How do I pay?",
             "category_label": "Payment",
@@ -128,18 +146,21 @@ TOUCH_QUESTION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
             "display_image_alt": "Payment machine screen",
         },
         "repeat-benefit": {
-            "label": "What is the return-visit discount?",
+            "label": "About pricing",
             "category_label": "Return-visit discount",
-            "answer": "When you order a set meal, you receive a QR code. Return within 60 days and scan it when ordering to get the set meal for 500 yen.",
+            "answer": "Today’s meal with unlimited refills costs 1,200 yen on your first visit. Bring the QR code issued after payment when you return within 60 days, and today’s meal costs 500 yen.",
             "display_image_alt": "Return-visit discount within 60 days",
         },
         "meal-info": {
-            "label": "Meals",
-            "category_label": "Meals",
-            "answer": "We offer a tonjiru and egg set meal with unlimited refills, as well as a drink bar.",
+            "label": "What's on the menu?",
+            "category_label": "Menu",
+            "answer": "Today’s meal with unlimited refills is 1,200 yen, and the drink bar is 500 yen.",
         },
     },
     "zh": {
+        "dining-area": {"label": "可以在哪里用餐？", "answer": "您可以在露台座位或前面的两栋小木屋用餐。饮用水和酱油等调味料请自取。", "display_image_alt": "前面的两栋小木屋"},
+        "set-meal": {"label": "关于今日餐点", "answer": "今日餐点为自助取餐，可免费续加。请先在结算机上付款，然后到这张桌子旁自取餐食。", "display_image_alt": "自助取餐台"},
+        "drink-bar": {"label": "关于饮料吧", "answer": "饮料吧每位500日元，可无限续杯。付款后，请从取杯机取一个杯子，再到这台饮料机自取饮品。"},
         "payment-method": {
             "label": "如何付款？",
             "category_label": "付款方式",
@@ -147,34 +168,37 @@ TOUCH_QUESTION_TRANSLATIONS: dict[str, dict[str, dict[str, str]]] = {
             "display_image_alt": "结算机操作画面",
         },
         "repeat-benefit": {
-            "label": "什么是再次来店优惠？",
+            "label": "关于价格",
             "category_label": "再次来店优惠",
-            "answer": "点套餐后会获得二维码。60天内再次来店，点餐时扫描二维码，套餐即可享受500日元优惠价。",
+            "answer": "可免费续加的今日餐点首次到店时为1,200日元。付款后会发放二维码，60天内再次到店时带上该二维码，今日餐点即为500日元。",
             "display_image_alt": "60天内再次来店优惠说明",
         },
         "meal-info": {
-            "label": "餐饮",
-            "category_label": "餐饮",
-            "answer": "本店提供可免费续加的猪肉味噌汤鸡蛋套餐和饮料吧。",
+            "label": "有什么菜单？",
+            "category_label": "菜单",
+            "answer": "可自由续加的今日餐点为1,200日元，饮料吧为500日元。",
         },
     },
     "ko": {
+        "dining-area": {"label": "어디에서 먹을 수 있나요?", "answer": "테라스 좌석이나 앞쪽 통나무집 두 동을 이용해 주세요. 물과 간장 등의 양념도 자유롭게 이용해 주세요.", "display_image_alt": "앞쪽 통나무집 두 동"},
+        "set-meal": {"label": "오늘의 식사 안내", "answer": "배식은 셀프서비스이며 자유롭게 리필하실 수 있습니다. 정산기에서 결제하신 후 이 테이블에서 음식을 가져가 주세요.", "display_image_alt": "셀프 배식대"},
+        "drink-bar": {"label": "드링크 바 안내", "answer": "드링크 바는 500엔이며 자유롭게 리필하실 수 있습니다. 결제 후 컵 디스펜서에서 컵을 꺼내 이 음료 기기를 이용해 주세요."},
         "payment-method": {
-            "label": "결제 방법을 알고 싶어요",
+            "label": "결제 방법은?",
             "category_label": "결제 방법",
             "answer": "이 화면에서 메뉴를 선택한 후 아래 결제기에 현금을 넣어 주세요.",
             "display_image_alt": "결제기 조작 화면",
         },
         "repeat-benefit": {
-            "label": "재방문 혜택이란?",
+            "label": "요금 안내",
             "category_label": "재방문 혜택",
-            "answer": "정식을 주문하면 QR 코드를 드립니다. 60일 이내에 다시 방문하여 주문할 때 QR 코드를 스캔하면 정식을 500엔에 이용할 수 있습니다.",
+            "answer": "리필이 자유로운 오늘의 식사는 첫 방문 시 1,200엔입니다. 결제 후 발급되는 QR 코드를 가지고 60일 이내에 다시 방문하시면 오늘의 식사를 500엔에 이용하실 수 있습니다.",
             "display_image_alt": "60일 이내 재방문 혜택 안내",
         },
         "meal-info": {
-            "label": "식사",
-            "category_label": "식사",
-            "answer": "저희 가게에는 리필이 자유로운 돼지고기 된장국 달걀 정식과 드링크 바가 있습니다.",
+            "label": "메뉴는?",
+            "category_label": "메뉴",
+            "answer": "리필이 자유로운 오늘의 식사는 1,200엔, 드링크 바는 500엔에 이용하실 수 있습니다.",
         },
     },
 }
@@ -186,10 +210,11 @@ def normalize_touch_language(language: str | None) -> str:
     return base if base in SUPPORTED_TOUCH_LANGUAGES else "ja"
 
 
-def touch_question_catalog(language: str = "ja") -> list[dict[str, str]]:
+def touch_question_catalog(language: str = "ja") -> list[dict[str, object]]:
     normalized = normalize_touch_language(language)
     return [
         {
+            **({"children": [{"id": child.question_id, "label": get_touch_question(child.question_id, normalized).label} for child in FOOD_OPTIONS]} if question.question_id == "meal-info" else {}),
             "id": question.question_id,
             "label": question.label,
             "category": question.category,
@@ -217,7 +242,7 @@ def get_touch_question(question_id: str, language: str = "ja") -> TouchQuestion 
         label=translation["label"],
         audio_key=question.audio_key,
         category=question.category,
-        category_label=translation["category_label"],
+        category_label=translation.get("category_label", TOUCH_QUESTION_TRANSLATIONS[normalized]["meal-info"]["category_label"]),
         language=normalized,
         answer_text=translation["answer"],
         display_image_url=question.display_image_url,
@@ -256,7 +281,7 @@ def is_likely_spoken_question(text: str) -> bool:
     compact = normalize_question(text)
     shop_or_addressee_cues = (
         "鬼", "店員", "いちごうカフェ", "店", "メニュー", "おすすめ",
-        "豚汁", "たまご", "卵", "ご飯", "定食", "飲み物", "ドリンク",
+        "豚汁", "たまご", "卵", "ご飯", "お食事", "定食", "飲み物", "ドリンク",
         "コーヒー", "お茶", "おかわり", "お代わり", "qrコード", "精算機",
         "料金", "値段", "特典", "配膳", "セルフサービス", "営業時間",
         "定休日", "アレルギー", "原材料", "支払い", "カード", "現金",
@@ -322,7 +347,7 @@ class LocalFaqService:
         if any(word in text for word in drink_words) and has_price:
             return local_answer("drink-price")
 
-        meal_words = ("定食", "たまご定食", "豚汁たまご", "ご飯")
+        meal_words = ("お食事", "定食", "たまご定食", "豚汁たまご", "ご飯")
         if any(word in text for word in meal_words) and has_price:
             return local_answer("meal-price")
 

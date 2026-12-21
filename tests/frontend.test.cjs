@@ -4,7 +4,7 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
 
-function setup() {
+function setup(pathname = "/") {
   class Element extends EventTarget {
     constructor() {
       super(); this.dataset = {}; this.textContent = ""; this.src = "";
@@ -33,7 +33,7 @@ function setup() {
   }
   class Socket extends EventTarget {
     static OPEN = 1;
-    constructor() { super(); this.readyState = 1; this.sent = []; }
+    constructor(url) { super(); this.url = url; this.readyState = 1; this.sent = []; }
     send(message) { this.sent.push(JSON.parse(message)); }
     close() { this.dispatchEvent(new Event("close")); }
   }
@@ -44,7 +44,7 @@ function setup() {
     idle_title: "いらっしゃいませ", idle_message: "お待ちください", greeting_timeout_seconds: 30 };
   const context = vm.createContext({
     window: { speechSynthesis: speech, AudioContext }, document: { getElementById: get, body: { dataset: {} } },
-    location: { protocol: "http:", host: "localhost" },
+    location: { protocol: "http:", host: "localhost", pathname },
     fetch: async () => ({ ok: true, json: async () => config }), WebSocket: Socket,
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
     AbortController, setTimeout, clearTimeout, console,
@@ -55,6 +55,17 @@ function setup() {
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const event = { type: "customer_detected", greeting_id: "g1", customer_type: "new", message: "こんにちは。ごゆっくり。" };
+
+test("HTTPS subpath prefixes API, WebSocket and asset URLs", async () => {
+  const { run } = setup("/~mitsu.1714/ichigo-cafe/");
+  await flush();
+  assert.equal(run("APP_BASE_PATH"), "/~mitsu.1714/ichigo-cafe");
+  assert.equal(run('appPath("/api/config")'), "/~mitsu.1714/ichigo-cafe/api/config");
+  assert.equal(run('appResourceUrl("/static/videos/idle.mp4")'),
+    "/~mitsu.1714/ichigo-cafe/static/videos/idle.mp4");
+  assert.equal(run("runtime.socket.url"),
+    "ws://localhost/~mitsu.1714/ichigo-cafe/ws");
+});
 
 test("microphone constraints can pin a preferred USB input", async () => {
   const { run } = setup();
@@ -80,7 +91,7 @@ test("display language translates the customer-facing screen", async () => {
   const { run, get } = setup();
   await flush();
   run('applyDisplayLanguage("en")');
-  assert.equal(get("shopMark").textContent, "Ichigo Cafe");
+  assert.equal(get("shopMark").textContent, "いちごうカフェ");
   assert.equal(get("shopSubmark").textContent, "Meals & Coffee");
   assert.equal(get("dialogueTitle").textContent, "Welcome");
   assert.equal(get("dialogueMessage").textContent, "Please wait briefly in front of the camera");
@@ -93,7 +104,7 @@ test("speaking video plays the turn intro once, then loops until speech finishes
   run('runtime.displayActive = true');
   run("handleServerMessage(" + JSON.stringify(event) + ")");
   assert.equal(get("menuBoard").hidden, false);
-  assert.equal(get("checkoutBoard").hidden, false);
+  assert.equal(get("checkoutBoard").hidden, true);
   assert.equal(get("characterVideo").loop, false);
   assert.equal(get("characterVideo").src, "/turn.mp4");
   assert.equal(speech.spoken.length, 0);

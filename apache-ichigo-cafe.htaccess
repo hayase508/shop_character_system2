@@ -1,0 +1,18 @@
+AuthType Basic
+AuthName "Ichigo Cafe"
+AuthUserFile /home/mitsu.1714/.ichigo-cafe.htpasswd
+Require user ichigo
+
+# Only known kiosk routes use the shared kiosk credential.
+<If "%{REQUEST_URI} !~ m#^/~mitsu[.]1714/ichigo-cafe/(?:$|index[.]html$|touch$|debug$|api/debug/(?:ui[.]js|health|new-customer|returning-customer|finish-greeting|question-answer)$|ws$|health$|api/(?:config|state)$|api/(?:touch/questions|questions)(?:/[A-Za-z0-9_-]+)*$|static/(?!admin[.])(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:[.][A-Za-z0-9_-]+)+$)#">
+    AuthName "Ichigo Cafe Admin"
+    AuthUserFile /home/mitsu.1714/.ichigo-cafe-admin.htpasswd
+    Require user cafe-admin
+</If>
+
+RewriteEngine On
+RewriteRule ^index\.html$ http://127.0.0.1:8766/ [P,L]
+RewriteCond %{HTTP:Upgrade} =websocket [NC]
+RewriteRule ^(.*)$ ws://127.0.0.1:8766/$1 [P,L]
+RewriteCond %{HTTP:Upgrade} !=websocket [NC]
+RewriteRule ^(.*)$ http://127.0.0.1:8766/$1 [P,L]

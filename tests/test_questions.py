@@ -48,7 +48,7 @@ def test_touch_question_catalog_uses_prerecorded_local_answers():
     assert {item["category"] for item in catalog} == {"payment", "benefit", "food"}
     assert all(item["category_label"] for item in catalog)
     assert [item["category_label"] for item in catalog] == [
-        "支払方法", "再来店特典", "お食事"
+        "支払方法", "再来店特典", "メニュー"
     ]
     for item in catalog:
         question = get_touch_question(item["id"])
@@ -63,7 +63,8 @@ def test_touch_question_catalog_uses_prerecorded_local_answers():
     )
     assert get_touch_question("repeat-benefit").display_image_layout == "portrait"
     assert get_touch_question("meal-info").answer == (
-        "当店ではお代わり自由の豚汁たまご定食とドリンクバーがございます。"
+        "お代わり自由の本日のお食事は1200円、"
+        "ドリンクバーは500円でご利用いただけます。"
     )
 
 
@@ -72,7 +73,7 @@ def test_touch_question_catalog_uses_prerecorded_local_answers():
     [
         ("en", "How do I pay?", "insert cash"),
         ("zh-CN", "如何付款？", "投入下方的结算机"),
-        ("ko_KR", "결제 방법을 알고 싶어요", "현금을 넣어 주세요"),
+        ("ko_KR", "결제 방법은?", "현금을 넣어 주세요"),
     ],
 )
 def test_touch_question_catalog_is_localized(language, expected_label, answer_fragment):
@@ -91,7 +92,7 @@ def test_unknown_touch_language_falls_back_to_japanese():
 
     assert question is not None
     assert question.language == "ja"
-    assert question.label == "支払方法を知りたい"
+    assert question.label == "支払方法は？"
 
 
 class FakeAsyncModels:
@@ -176,7 +177,7 @@ def test_session_discount_question_is_local():
     eligible = resolve(service, "今日は500円？", QuestionContext(True, 10))
     ineligible = resolve(service, "今日は500円？", QuestionContext(False, 61))
     assert "QRコードを精算機にかざす" in eligible.text
-    assert "豚汁たまご定食が500円" in eligible.text
+    assert "本日のお食事が500円" in eligible.text
     assert "対象ではない" in ineligible.text
     assert gemini.calls == 0
 
@@ -186,7 +187,7 @@ def test_repeat_visit_faq_explains_qr_code_without_gemini():
     service = QuestionAnswerService(Settings(), gemini)
     answer = resolve(service, "再来店特典を教えて")
     assert "60日以内" in answer.text
-    assert "QRコードをかざすと定食が500円" in answer.text
+    assert "QRコードをかざすと本日のお食事が500円" in answer.text
     assert "QRコードが発行" in answer.text
     assert answer.source == "faq"
     assert gemini.calls == 0
@@ -401,6 +402,7 @@ def test_touch_question_queues_during_greeting_and_answers_afterward(tmp_path):
         queued = await controller.answer_touch_question(first)
         assert queued["type"] == "touch_question_queued"
         assert queued["queued"] is True
+        assert (await controller.snapshot())["touch_queued"] is True
         with pytest.raises(QuestionConflictError):
             await controller.answer_touch_question(second)
 
@@ -421,6 +423,12 @@ def test_touch_question_queues_during_greeting_and_answers_afterward(tmp_path):
             "touch_answer_started",
         ]
         answer = manager.messages[-1]
+        assert (await controller.snapshot())["touch_queued"] is False
+        with pytest.raises(QuestionConflictError):
+            await controller.answer_touch_question(second)
+        assert await controller.finish_answer(answer["question_session_id"], answer["question_id"])
+        following = await controller.answer_touch_question(second)
+        assert following["type"] == "touch_answer_started"
         assert answer["question_id"] == queued["question_id"]
         assert answer["answer_language"] == "en"
         await controller.close()

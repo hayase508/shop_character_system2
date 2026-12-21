@@ -39,6 +39,11 @@ class QuestionSession:
     gemini_requests_used: int = 0
     current_question_id: str | None = None
     touch_only: bool = False
+    linger_until: float | None = None
+    linger_first: float | None = None
+    linger_last: float | None = None
+    reminder_playing: bool = False
+    last_presence: float = float("-inf")
 
 
 @dataclass(slots=True)
@@ -102,6 +107,8 @@ class ReceptionController:
                         match,
                         now,
                     )
+                    if result.visit_incremented:
+                        await self._record_visitor_event_safely("returning", now)
                     # Existing customers keep a current last_seen_at even while a
                     # greeting or question session blocks a second interaction.
                     if not self._global_gate_is_open(now) or not self._person_gate_is_open(
@@ -120,6 +127,7 @@ class ReceptionController:
                         encoding,
                         now,
                     )
+                    await self._record_visitor_event_safely("new", now)
                     customer_type = "new"
                     logger.info("[CUSTOMER] New customer: %s", result.customer.customer_id)
             except Exception:
@@ -137,6 +145,22 @@ class ReceptionController:
 
         await self._announce(event)
         return event
+
+    async def _record_visitor_event_safely(
+        self,
+        visitor_type: str,
+        detected_at: datetime,
+    ) -> None:
+        try:
+            await asyncio.to_thread(
+                self.customer_service.record_visitor_event,
+                visitor_type,
+                detected_at,
+            )
+            logger.info("[VISITOR_COUNT] Recorded: %s", visitor_type)
+        except Exception:
+            # A statistics write failure must never stop face reception.
+            logger.exception("[VISITOR_COUNT] Failed to record: %s", visitor_type)
 
     async def start_debug_event(self, event: dict[str, Any]) -> dict[str, Any] | None:
         now = datetime.now(timezone.utc)
@@ -189,6 +213,8 @@ class ReceptionController:
                     # question services, Gemini, logs or persistent storage.
                     cooldown_customer_id=str(customer_id) if customer_id else None,
                 )
+                if touch_questions and self.settings.question_input_mode == "touch" and not self._pending_touch:
+                    session.linger_until = min(session.deadline, time.monotonic() + self.settings.question_ready_timeout_seconds)
                 self._question_session = session
                 self._state = self.READY
                 self._schedule_session_timeout_locked(session.session_id)
@@ -221,12 +247,12 @@ class ReceptionController:
         return True
 
     async def answer_touch_question(self, question: TouchQuestion) -> dict[str, Any]:
-        """Answer now, or keep one touch question queued while the display is busy."""
+        """Allow one question during a greeting, never queue a follow-up answer."""
         question_id = uuid.uuid4().hex
         async with self._lock:
-            if self._state not in {self.IDLE, self.READY}:
-                if self._pending_touch is not None:
-                    raise QuestionConflictError("a touch question is already queued")
+            if self._pending_touch is not None:
+                raise QuestionConflictError("a touch question is already queued")
+            if self._state == self.GREETING:
                 pending = PendingTouchQuestion(question_id, question)
                 self._pending_touch = pending
                 self._pending_touch_task = asyncio.create_task(
@@ -265,6 +291,8 @@ class ReceptionController:
     ) -> dict[str, Any]:
         """Move an accepted touch question through THINKING into SPEAKING."""
         async with self._lock:
+            if not from_queue and self._pending_touch is not None:
+                raise QuestionConflictError("a touch question is already queued")
             if from_queue:
                 pending = self._pending_touch
                 if pending is None or pending.question_id != question_id:
@@ -280,6 +308,7 @@ class ReceptionController:
                 self._question_session = session
             elif session is None or self._state != self.READY:
                 raise QuestionConflictError("touch question is not ready")
+            session.linger_until = None
             if from_queue:
                 self._pending_touch = None
                 self._pending_touch_task = None
@@ -357,7 +386,26 @@ class ReceptionController:
         except asyncio.CancelledError:
             return
 
-    async def start_assistance_prompt(self) -> bool:
+    async def camera_observation(self, encoding: Sequence[float]) -> None:
+        session = self._question_session
+        if self._state == self.READY and session:
+            if time.monotonic() - session.last_presence >= 1:
+                session.last_presence = time.monotonic()
+                await self.websocket_manager.broadcast({
+                    "type": "visitor_present", "question_session_id": session.session_id,
+                })
+            if session.linger_until is None or self._state != self.READY or session is not self._question_session:
+                return
+            now = time.monotonic()
+            if session.linger_first is None or session.linger_last is None or now - session.linger_last > 5:
+                session.linger_first = now
+            session.linger_last = now
+            if now - session.linger_first >= 15 and now < session.linger_until:
+                await self.start_assistance_prompt(linger_session=session)
+        elif self._state == self.IDLE:
+            await self.process_face_encoding(encoding)
+
+    async def start_assistance_prompt(self, *, linger_session: QuestionSession | None = None) -> bool:
         """Play one local prompt after browser-side speech-like sound detection."""
         now = time.monotonic()
         question_id = uuid.uuid4().hex
@@ -369,6 +417,11 @@ class ReceptionController:
                 < self.settings.assistance_voice_cooldown_seconds
             ):
                 return False
+            if linger_session is not None and (
+                self._state != self.READY or self._question_session is not linger_session
+                or linger_session.linger_until is None or self._pending_touch
+            ):
+                return False
             if self._state == self.READY:
                 if (
                     self.settings.question_input_mode != "touch"
@@ -376,6 +429,9 @@ class ReceptionController:
                 ):
                     return False
                 session = self._question_session
+                session.reminder_playing = linger_session is not None
+                if not session.reminder_playing:
+                    session.linger_until = None
                 session.current_question_id = question_id
                 self._cancel_task(self._ready_timeout_task)
                 self._ready_timeout_task = None
@@ -617,6 +673,10 @@ class ReceptionController:
                 self.settings.question_session_timeout_seconds,
                 self.settings.question_ready_timeout_seconds,
             )
+            if session.reminder_playing and session.linger_until is not None:
+                session.deadline = session.linger_until
+            session.reminder_playing = False
+            session.linger_until = None
             self._state = self.READY
             self._schedule_session_timeout_locked(session.session_id)
             self._schedule_ready_timeout_locked(session.session_id)
@@ -682,13 +742,16 @@ class ReceptionController:
 
     async def abort_active(self, reason: str = "display_disconnected") -> bool:
         async with self._lock:
-            if reason == "display_disconnected" and self._pending_touch is not None:
+            cancelled_touch = reason == "display_disconnected" and self._pending_touch is not None
+            if cancelled_touch:
                 self._pending_touch = None
                 self._cancel_task(self._pending_touch_task)
                 self._pending_touch_task = None
             state = self._state
             greeting_id = self._current_greeting_id
             session_id = self._question_session.session_id if self._question_session else None
+        if cancelled_touch:
+            await self.websocket_manager.broadcast(await self.snapshot())
         if state == self.GREETING:
             return await self.finish(greeting_id, allow_questions=False)
         if state in self.QUESTION_STATES and session_id:
@@ -702,6 +765,7 @@ class ReceptionController:
                 "type": "state_changed",
                 "state": self._state,
                 "greeting_id": self._current_greeting_id,
+                "touch_queued": self._pending_touch is not None,
                 "question_session_id": session.session_id if session else None,
                 "question_id": session.current_question_id if session else None,
             }
@@ -712,7 +776,11 @@ class ReceptionController:
 
     def camera_processing_allowed(self) -> bool:
         """Cheap cross-thread hint; the locked state checks remain authoritative."""
-        return self._state == self.IDLE and self.websocket_manager.display_ready()
+        session = self._question_session
+        return self.websocket_manager.display_ready() and (
+            self._state == self.IDLE or
+            (self._state == self.READY and session is not None)
+        )
 
     async def close(self) -> None:
         for task in (
@@ -777,9 +845,20 @@ class ReceptionController:
         except asyncio.CancelledError:
             return
 
+    async def _wait_for_departure(self, session_id: str) -> None:
+        while self._state == self.READY:
+            session = self._question_session
+            if session is None or session.session_id != session_id:
+                return
+            remaining = session.last_presence + 5 - time.monotonic()
+            if remaining <= 0:
+                return
+            await asyncio.sleep(remaining)
+
     async def _ready_timeout(self, session_id: str, delay: float) -> None:
         try:
             await asyncio.sleep(delay)
+            await self._wait_for_departure(session_id)
             await self.end_question_session(session_id, "ready_timeout")
         except asyncio.CancelledError:
             return
@@ -787,6 +866,7 @@ class ReceptionController:
     async def _session_timeout(self, session_id: str) -> None:
         try:
             await asyncio.sleep(self.settings.question_session_timeout_seconds)
+            await self._wait_for_departure(session_id)
             await self.end_question_session(session_id, "session_timeout")
         except asyncio.CancelledError:
             return

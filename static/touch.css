@@ -330,3 +330,26 @@ footer {
   .language-options { grid-template-columns: 1fr; }
   .language-option { min-height: 90px; }
 }
+
+.status-heading { display: flex; align-items: center; justify-content: center; gap: clamp(10px, 2vw, 28px); }
+.food-back {
+  flex: none;
+  min-height: 64px;
+  padding: 8px clamp(12px, 2vw, 28px);
+  border: 2px solid #10533a;
+  border-radius: 12px;
+  background: #167448;
+  box-shadow: 0 3px 0 #0b422b;
+  color: white;
+  font: 800 clamp(20px, 2.5vw, 32px)/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+.food-back:not([hidden]) { display: inline-flex; align-items: center; gap: .5em; }
+.back-arrow { display: grid; place-items: center; width: 1.4em; height: 1.4em; border-radius: 50%; background: white; color: #10533a; }
+.food-back:active { transform: translateY(2px); box-shadow: none; }
+.status-title { flex: 1; }
+@media (max-width: 540px) {
+  .status-heading { flex-wrap: wrap; justify-content: flex-start; }
+  .status-title { flex-basis: 100%; }
+}
+.food-back:focus-visible { outline: 3px solid #a97720; outline-offset: 3px; }

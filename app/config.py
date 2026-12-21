@@ -56,11 +56,12 @@ class Settings:
     access_log: bool = False
     host: str = "127.0.0.1"
     port: int = 8000
-    idle_video_url: str = "/static/videos/idle_optimized.mp4"
-    welcome_video_url: str = "/static/videos/yobidashi_mobile.mp4"
-    returning_video_url: str = "/static/videos/yobidashi_mobile.mp4"
-    speaking_intro_video_url: str = "/static/videos/shinfurimuki_optimized.mp4"
-    speaking_loop_video_url: str = "/static/videos/yobidashi_mobile.mp4"
+    public_origin: str = ""
+    idle_video_url: str = "/static/videos/shinshintaiki.mp4"
+    welcome_video_url: str = "/static/videos/shinshintalk.mp4"
+    returning_video_url: str = "/static/videos/shinshintalk.mp4"
+    speaking_intro_video_url: str = "/static/videos/shinshinhurimuki.mp4"
+    speaking_loop_video_url: str = "/static/videos/shinshintalk.mp4"
     welcome_audio_url: str = "/static/audio/first-visit.wav"
     returning_audio_url: str = "/static/audio/returning.wav"
     returning_discount_audio_url: str = "/static/audio/returning-discount.wav"
@@ -196,6 +197,11 @@ class Settings:
             raise ValueError("FACE_DETECTION_MODEL must be hog or cnn")
         if not 1 <= self.port <= 65535:
             raise ValueError("PORT must be in 1..65535")
+        if self.public_origin:
+            if not self.public_origin.startswith(("https://", "http://")):
+                raise ValueError("PUBLIC_ORIGIN must start with http:// or https://")
+            if self.public_origin.endswith("/"):
+                raise ValueError("PUBLIC_ORIGIN must not end with a slash")
         if not self.whisper_model.strip() or not self.whisper_device.strip() or not self.whisper_compute_type.strip():
             raise ValueError("Whisper model, device and compute type must not be empty")
         if not 0.5 <= self.voicevox_speed_scale <= 2.0:
@@ -271,20 +277,21 @@ def load_settings(env_file: Path | None = None) -> Settings:
         access_log=_as_bool(os.getenv("ACCESS_LOG"), False),
         host=os.getenv("HOST", "127.0.0.1"),
         port=int(os.getenv("PORT", "8000")),
+        public_origin=os.getenv("PUBLIC_ORIGIN", "").strip().rstrip("/"),
         idle_video_url=os.getenv(
-            "CHARACTER_VIDEO_IDLE", "/static/videos/idle_optimized.mp4"
+            "CHARACTER_VIDEO_IDLE", "/static/videos/shinshintaiki.mp4"
         ),
         welcome_video_url=os.getenv(
-            "CHARACTER_VIDEO_WELCOME", "/static/videos/yobidashi_mobile.mp4"
+            "CHARACTER_VIDEO_WELCOME", "/static/videos/shinshintalk.mp4"
         ),
         returning_video_url=os.getenv(
-            "CHARACTER_VIDEO_RETURNING", "/static/videos/yobidashi_mobile.mp4"
+            "CHARACTER_VIDEO_RETURNING", "/static/videos/shinshintalk.mp4"
         ),
         speaking_intro_video_url=os.getenv(
-            "CHARACTER_VIDEO_SPEAKING_INTRO", "/static/videos/shinfurimuki_optimized.mp4"
+            "CHARACTER_VIDEO_SPEAKING_INTRO", "/static/videos/shinshinhurimuki.mp4"
         ),
         speaking_loop_video_url=os.getenv(
-            "CHARACTER_VIDEO_SPEAKING_LOOP", "/static/videos/yobidashi_mobile.mp4"
+            "CHARACTER_VIDEO_SPEAKING_LOOP", "/static/videos/shinshintalk.mp4"
         ),
         welcome_audio_url=os.getenv(
             "CHARACTER_AUDIO_WELCOME", "/static/audio/first-visit.wav"

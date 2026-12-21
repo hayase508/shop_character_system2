@@ -30,7 +30,8 @@ def main() -> None:
         backup_path = settings.database_path.parent / "backups" / f"shop-{stamp}.db"
         database.backup(backup_path)
         database.clear_customers()
-        print(f"顧客データを初期化しました: {settings.database_path}")
+        database.clear_visitor_events()
+        print(f"顧客データと来店者集計を初期化しました: {settings.database_path}")
         print(f"復元用バックアップ: {backup_path}")
     else:
         print(f"DBを初期化しました: {settings.database_path}")

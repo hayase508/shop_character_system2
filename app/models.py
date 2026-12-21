@@ -31,3 +31,10 @@ class VisitResult:
     visit_incremented: bool
     days_since_last_visit: int | None
     discount_eligible: bool
+
+
+@dataclass(frozen=True, slots=True)
+class VisitorEvent:
+    id: int
+    visitor_type: str
+    detected_at: datetime

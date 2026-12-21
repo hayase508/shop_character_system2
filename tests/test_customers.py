@@ -27,8 +27,9 @@ def test_new_customer_drink_price_is_five_hundred_yen():
     message = build_greeting_message("new", None, False)
     assert message == (
         "ご来店ありがとうございます。"
-        "当店では、お代わり自由の豚汁たまご定食を1200円です。"
-        "コーヒーなどのお飲み物は500円でお代わり自由です。"
+        "本日のお食事は1200円、"
+        "ドリンクバーは500円でどちらもお代わり自由です。"
+        "こちらの精算機からお支払いください。"
         "配膳はセルフサービスとなっております。"
         "どうぞごゆっくりお過ごしください。"
     )
@@ -105,7 +106,8 @@ def test_discount_message_explains_qr_code_at_payment_machine():
     message = build_greeting_message("returning", 10, True)
     assert message == (
         "いらっしゃいませ。"
-        "QRコードを精算機にかざすと、豚汁たまご定食が500円になります。"
+        "またご来店いただきありがとうございます。"
+        "QRコードを精算機にかざすと、本日のお食事が500円になります。"
     )
 
 def test_expired_discount_message_does_not_mention_qr_code():
@@ -125,3 +127,20 @@ def test_backup_can_restore_customer(service, tmp_path):
     service.database.backup(backup)
     service.database.clear_customers()
     assert Database(backup).list_customers()[0].customer_id == "customer_000001"
+
+def test_visitor_events_store_only_type_and_time(service):
+    event = service.database.record_visitor_event("new", START)
+    service.database.record_visitor_event("returning", START + timedelta(days=1))
+    events = service.database.list_visitor_events(
+        START,
+        START + timedelta(days=2),
+    )
+    assert event.visitor_type == "new"
+    assert [(item.visitor_type, item.detected_at) for item in events] == [
+        ("new", START),
+        ("returning", START + timedelta(days=1)),
+    ]
+
+def test_visitor_event_rejects_unknown_type(service):
+    with pytest.raises(ValueError):
+        service.database.record_visitor_event("unknown", START)

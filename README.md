@@ -6,7 +6,7 @@ GitHubの調査時点（`441be2a`）ではこの概要READMEのみで、既存�
 
 ## Windowsでの初回起動（Python 3.10・64bit）
 
-初回セットアップ後は、`start_shop.bat`をダブルクリックするとサーバーを起動して接客画面を開けます。PCを再起動した場合も、このファイルから起動してください。
+初回セットアップ後は、`start_shop.bat`をダブルクリックするとサーバーとHTTPS用SSHトンネルを起動し、接客画面を開けます。PCを再起動した場合も、このファイルから起動してください。
 
 Git、Python 3.10、EdgeまたはChrome、USBカメラを用意してください。以下は **コマンドプロンプト（cmd）** の手順です。OneDrive配下で書き込みエラーが出る場合は、同期対象外の作業フォルダーを使ってください。
 
@@ -68,9 +68,44 @@ Git、Python 3.10、EdgeまたはChrome、USBカメラを用意してくださ�
    DBは初回起動時にも自動作成されます。別の起動方法は `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1` です。
    カメラと接客状態を1プロセスで管理するため、**複数workersや、営業中の--reloadは使わないでください**。
 
-7. [接客画面](http://127.0.0.1:8000/) をEdgeまたはChromeで開き、**「接客を開始（音声を有効にする）」** を押します。マイク使用確認が表示されたら「許可」を選びます。「全画面」またはF11でディスプレイ表示にし、音量とマイク入力を確認してください。マイクを拒否しても従来の顔認証接客は利用できます。サーバー停止はターミナルでCtrl+Cです。
+7. `start_shop.bat`から開いた接客画面で、**「接客を開始（音声を有効にする）」** を押します。マイク使用確認が表示されたら「許可」を選びます。「全画面」またはF11でディスプレイ表示にし、音量とマイク入力を確認してください。マイクを拒否しても従来の顔認証接客は利用できます。ローカル確認用URLは [http://127.0.0.1:8000/](http://127.0.0.1:8000/) です。サーバー停止はターミナルでCtrl+Cです。
 
    開始ボタンを押す前は顧客を登録しません。最初に開始した1画面だけが接客を担当し、他の画面から接客を終了できません。画面を閉じたら接客を中断してIDLEへ戻ります。再接続した同じ画面は自動復帰し、ページ再読み込み後は開始ボタンを押し直します。
+
+8. 管理者は [来店者集計画面](http://127.0.0.1:8000/admin) を開きます。直近7日・30日・90日・1年の初来店者数、リピーター数、合計を確認でき、`CSVを保存`から表計算ソフトへ渡せるCSVを出力できます。
+
+   集計は、初来店登録時と、リピーターの新しい来店（前回認識から60分超）だけ増えます。同じ人物がカメラ前に居続けても増えません。デバッグ画面の疑似来店も集計しません。記録内容は来店区分と日時だけで、管理画面・CSVへ顧客ID、顔特徴量、顔画像は出しません。管理者画面をHTTPSで利用する場合もBasic認証が必要で、顔特徴量や顧客DBをLinuxへ転送しません。
+
+## HTTPSでの利用（www.48v.me）
+
+本環境では、顔認証・カメラ・SQLite・音声処理をWindows PCで実行し、LinuxサーバーのApacheをHTTPS入口として使用します。WindowsからLinuxへSSHリバーストンネルを張り、ApacheがHTTPSとWebSocketをWindowsのFastAPIへ中継します。
+
+- 鬼店員画面: [https://www.48v.me/~mitsu.1714/ichigo-cafe/](https://www.48v.me/~mitsu.1714/ichigo-cafe/)
+- タッチパネル: [https://www.48v.me/~mitsu.1714/ichigo-cafe/touch](https://www.48v.me/~mitsu.1714/ichigo-cafe/touch)
+- 管理者画面: [https://www.48v.me/~mitsu.1714/ichigo-cafe/admin](https://www.48v.me/~mitsu.1714/ichigo-cafe/admin)
+
+3画面はHTTP Basic認証で保護されています。利用者名は`ichigo`です。パスワードはREADMEやGitへ記録せず、管理者から別経路で共有してください。公開URLが動作するには、Windows PCが起動してインターネットへ接続され、`start_shop.bat`からFastAPIとSSHトンネルが動作している必要があります。Linux単独ではカメラ接客処理を実行しません。
+
+`.env`では次のHTTPS設定を使用します。秘密鍵はWindows PCのみに置き、Gitへ追加しないでください。
+
+```dotenv
+PUBLIC_ORIGIN=https://www.48v.me
+HTTPS_TUNNEL_ENABLED=true
+HTTPS_TUNNEL_SSH_HOST=www.48v.me
+HTTPS_TUNNEL_SSH_USER=mitsu.1714
+HTTPS_TUNNEL_REMOTE_PORT=8766
+HTTPS_TUNNEL_SSH_KEY=%USERPROFILE%\.ssh\ichigo_cafe_deploy_ed25519
+HTTPS_PUBLIC_URL=https://www.48v.me/~mitsu.1714/ichigo-cafe/
+```
+
+Basic認証のパスワードを変更する場合は、WinSCPで`mitsu.1714@www.48v.me`へ接続し、上部メニューの「コマンド」→「ターミナルを開く」から次を実行します。新しいパスワードを2回入力してください。
+
+```sh
+htpasswd -B /home/mitsu.1714/.ichigo-cafe.htpasswd ichigo
+getfacl /home/mitsu.1714/.ichigo-cafe.htpasswd
+```
+
+`getfacl`の結果に`user:apache:r--`があることを確認します。Linux上のソース控えは`/home/mitsu.1714/shop_character_system2`です。ここには`.env`、`data/shop.db`、顔特徴量、APIキー、SSH秘密鍵を配置しません。実際に店舗で起動する正本はWindowsの`C:\Users\mitsuki\Documents\IchigoCafeSystem`へ一本化してください。
 
 ## カメラなしの動作確認
 
@@ -124,6 +159,12 @@ Invoke-RestMethod -Method Post 'http://127.0.0.1:8000/api/debug/returning-custom
 | LOG_LEVEL | INFO | ログ出力レベル |
 | ACCESS_LOG | false | 動画などのHTTPアクセスログ。falseでターミナル出力負荷を抑える |
 | HOST / PORT | 127.0.0.1 / 8000 | 起動アドレス／ポート |
+| PUBLIC_ORIGIN | 空欄 | HTTPS中継を許可する公開オリジン。現在の環境は`https://www.48v.me` |
+| HTTPS_TUNNEL_ENABLED | false | trueなら`start_shop.bat`がSSHリバーストンネルを自動起動 |
+| HTTPS_TUNNEL_SSH_HOST / USER | www.48v.me / mitsu.1714 | SSHトンネル先 |
+| HTTPS_TUNNEL_REMOTE_PORT | 8766 | Linux側でApacheが接続するlocalhostポート |
+| HTTPS_TUNNEL_SSH_KEY | `%USERPROFILE%\.ssh\ichigo_cafe_deploy_ed25519` | Windowsにだけ保存するSSH秘密鍵 |
+| HTTPS_PUBLIC_URL | http://127.0.0.1:8000/ | 起動後に開く画面。HTTPS環境では公開URLを指定 |
 | CHARACTER_VIDEO_SPEAKING_INTRO | /static/videos/shinfurimuki_optimized.mp4 | 音声開始前に1回だけ最後まで再生する軽量版の振り向き動画 |
 | CHARACTER_VIDEO_SPEAKING_LOOP | /static/videos/yobidashi_mobile.mp4 | 振り向き終了後に音声を開始し、音声終了まで繰り返す動画 |
 | QUESTION_ENABLED | true | 顔認証後の自動質問受付を有効化 |
@@ -176,7 +217,7 @@ Invoke-RestMethod -Method Post 'http://127.0.0.1:8000/api/debug/returning-custom
 | VOICEVOX_SPEED_SCALE | 1.08 | 動的回答の話速 |
 | VOICEVOX_TIMEOUT_SECONDS / PRELOAD | 15 / true | 合成上限と起動時の話者先読み |
 
-HTTPとWebSocketは同じPCのlocalhost/127.0.0.1で使う構成です。別ホストへの公開や認証付き遠隔管理は実装していません。ブラウザ側タイムアウトはサーバー側より短くしてください。
+通常は同じPCのlocalhostで使用できます。現在のHTTPS環境では、設定した`PUBLIC_ORIGIN`からのHTTP/WebSocketだけを追加許可し、ApacheのBasic認証とSSHリバーストンネルを通して中継します。FastAPI自体は`127.0.0.1`待受けのままで、インターネットへ直接公開しません。ブラウザ側タイムアウトはサーバー側より短くしてください。
 
 ### 質問タッチパネル
 
@@ -273,9 +314,9 @@ FAQ、FAQ外のスタッフ案内、各種障害案内は `static/audio/faq/` �
 
 ## DBの初期化・バックアップ
 
-DBは `data/shop.db`、顔特徴量はcustomersテーブルのBLOBです。必須のid/customer_id/face_encoding/first_seen_at/last_seen_at/visit_count/created_at/updated_atを保持します。顔画像ファイルは作成しないため、通常data/facesの削除は不要です。
+DBは `data/shop.db`、顔特徴量はcustomersテーブルのBLOBです。必須のid/customer_id/face_encoding/first_seen_at/last_seen_at/visit_count/created_at/updated_atを保持します。顔画像ファイルは作成しないため、通常data/facesの削除は不要です。管理者集計用のvisitor_eventsテーブルには、来店区分（new/returning）と認識日時だけを保存します。
 
-サーバーをCtrl+Cで停止し、次を実行すると**全顧客と来店情報を初期化**します。
+サーバーをCtrl+Cで停止し、次を実行すると**全顧客と来店者集計を初期化**します。
 
 ```bat
 python -m app.manage reset-db --yes
@@ -323,6 +364,9 @@ python -m tools.check_camera --seconds 10 --index 0
 | Whisperが遅い | `python -m tools.prepare_whisper`を一度実行。WHISPER_MODEL=base、DEVICE=cpu、COMPUTE_TYPE=int8を確認 |
 | FAQ外でスタッフ案内になる | 標準の高速動作です。自由回答が必要な場合だけ`QUESTION_UNKNOWN_POLICY=gemini`とGemini設定を確認 |
 | 回答がSpeechSynthesisになる | VOICEVOXのインストール、`http://127.0.0.1:50021/version`、VOICEVOX_ENABLED、サーバーの`[VOICEVOX]`ログを確認。標準外の場所ならVOICEVOX_ENGINE_EXEを設定 |
+| HTTPS画面を開けない | Windowsで`http://127.0.0.1:8000/health`が開くか、インターネット接続、`.env`のHTTPS設定、SSH秘密鍵の場所を確認し、`start_shop.bat`を再実行 |
+| HTTPS画面は開くが接続中のまま | SSHトンネルが停止している可能性がある。Windowsのタスクマネージャーで`ssh.exe`を確認し、`start_shop.bat`を再実行。`tools/https_tunnel.ps1`は切断後に自動再接続する |
+| Basic認証を通れない | 利用者名`ichigo`と別途共有されたパスワードを確認。必要ならWinSCPターミナルで`htpasswd -B /home/mitsu.1714/.ichigo-cafe.htpasswd ichigo`を実行 |
 
 ## ファイル構成・今後の拡張
 

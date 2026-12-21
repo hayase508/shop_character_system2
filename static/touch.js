@@ -1,11 +1,20 @@
 "use strict";
 
+function detectTouchBasePath() {
+  const pathname = String(globalThis.location?.pathname || "/").replace(/\/+$/, "");
+  return pathname.endsWith("/touch") ? pathname.slice(0, -"/touch".length) : pathname;
+}
+
+const TOUCH_BASE_PATH = detectTouchBasePath();
+function touchAppPath(path) {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return `${TOUCH_BASE_PATH}${normalized}`;
+}
+
 const touchElements = {
-  connection: document.getElementById("connectionBadge"),
   title: document.getElementById("statusTitle"),
   message: document.getElementById("statusMessage"),
   grid: document.getElementById("questionGrid"),
-  fullscreen: document.getElementById("touchFullscreenButton"),
   language: document.getElementById("languageButton"),
   selectedLanguage: document.getElementById("selectedLanguageLabel"),
   languageDialog: document.getElementById("languageDialog"),
@@ -13,8 +22,6 @@ const touchElements = {
   languageDialogTitle: document.getElementById("languageDialogTitle"),
   languageOptions: [...document.querySelectorAll(".language-option")],
   brand: document.getElementById("touchBrand"),
-  heading: document.getElementById("touchHeading"),
-  footer: document.getElementById("touchFooter"),
 };
 
 const touchLanguages = ["ja", "en", "zh", "ko"];
@@ -31,7 +38,7 @@ const touchText = {
     questionListLabel: "質問一覧",
     heading: "聞きたい質問を選んでください",
     fullscreen: "全画面表示", exitFullscreen: "全画面解除", connecting: "接続中",
-    connected: "接続済み", reconnecting: "再接続中", select: "質問を選んでください",
+    connected: "接続済み", reconnecting: "再接続中", select: "質問を選択してください",
     guiding: "ご案内中です", wait: "少々お待ちください", answering: "回答中です",
     sending: "送信中です", willAnswer: "回答します", busy: "鬼店員は接客中です",
     queued: "質問を受け付けました", queuedMessage: "現在の案内が終わり次第、順番に回答します",
@@ -42,7 +49,7 @@ const touchText = {
     footer: "顔認証をしていないときも、いつでも質問できます",
   },
   en: {
-    documentTitle: "Ichigo Cafe Question Panel", brand: "Ichigo Cafe",
+    documentTitle: "いちごうカフェ Question Panel", brand: "いちごうカフェ",
     languageDialogTitle: "Select a language", close: "Close",
     questionListLabel: "Question list",
     heading: "Please select a question",
@@ -58,12 +65,12 @@ const touchText = {
     footer: "You can ask a question at any time, even without face recognition",
   },
   zh: {
-    documentTitle: "一合咖啡馆 问题触摸屏", brand: "一合咖啡馆",
+    documentTitle: "いちごうカフェ 问题触摸屏", brand: "いちごうカフェ",
     languageDialogTitle: "请选择语言", close: "关闭",
     questionListLabel: "问题列表",
     heading: "请选择您想问的问题",
     fullscreen: "全屏显示", exitFullscreen: "退出全屏", connecting: "连接中",
-    connected: "已连接", reconnecting: "正在重新连接", select: "请选择问题",
+    connected: "已连接", reconnecting: "正在重新连接", select: "请选择您想问的问题",
     guiding: "正在为您介绍", wait: "请稍候", answering: "正在回答",
     sending: "正在发送", willAnswer: "为您回答", busy: "鬼店员正在接待中",
     queued: "已收到问题", queuedMessage: "当前介绍结束后将按顺序回答",
@@ -73,7 +80,7 @@ const touchText = {
     checkServer: "请检查服务器连接", footer: "即使未进行人脸识别，也可以随时提问",
   },
   ko: {
-    documentTitle: "이치고 카페 질문 터치 패널", brand: "이치고 카페",
+    documentTitle: "いちごうカフェ 질문 터치 패널", brand: "いちごうカフェ",
     languageDialogTitle: "언어를 선택해 주세요", close: "닫기",
     questionListLabel: "질문 목록",
     heading: "궁금한 질문을 선택해 주세요",
@@ -97,6 +104,8 @@ const touchRuntime = {
   questions: [],
   language: "ja",
   pendingQuestion: false,
+  sending: false,
+  synchronized: false,
 };
 
 function currentTouchText() {
@@ -121,9 +130,6 @@ function applyTouchLanguage() {
     option.classList.toggle("is-selected", selected);
     option.setAttribute("aria-pressed", String(selected));
   });
-  touchElements.heading.textContent = text.heading;
-  touchElements.footer.textContent = text.footer;
-  updateTouchFullscreenButton();
   renderState(touchRuntime.state);
 }
 
@@ -160,26 +166,10 @@ function setButtonsEnabled(enabled) {
 }
 
 function canSubmitTouchQuestion() {
-  return touchRuntime.enabled && !touchRuntime.pendingQuestion;
-}
-
-async function toggleTouchFullscreen() {
-  try {
-    if (document.fullscreenElement) {
-      if (typeof document.exitFullscreen === "function") await document.exitFullscreen();
-    } else if (typeof document.documentElement?.requestFullscreen === "function") {
-      await document.documentElement.requestFullscreen();
-    }
-  } catch (error) {
-    console.warn("[TOUCH FULLSCREEN]", error);
-  }
-}
-
-function updateTouchFullscreenButton() {
-  const text = currentTouchText();
-  touchElements.fullscreen.textContent = document.fullscreenElement
-    ? text.exitFullscreen
-    : text.fullscreen;
+  return touchRuntime.socket?.readyState === WebSocket.OPEN
+    && touchRuntime.synchronized && touchRuntime.enabled
+    && !touchRuntime.sending && !touchRuntime.pendingQuestion
+    && ["IDLE", "READY", "GREETING"].includes(touchRuntime.state);
 }
 
 function renderState(state) {
@@ -207,7 +197,15 @@ function renderState(state) {
   }
 }
 
-function renderQuestions(questions) {
+const foodBack = document.getElementById("foodBack");
+foodBack.addEventListener("click", () => {
+  renderQuestions(touchRuntime.questions);
+  touchElements.grid.querySelector('[data-question-id="meal-info"]')?.focus();
+});
+
+function renderQuestions(questions, inFoodMenu = false) {
+  foodBack.hidden = !inFoodMenu;
+  foodBack.querySelector(".back-label").textContent = {ja:"質問一覧へ戻る", en:"Back to questions", zh:"返回问题列表", ko:"질문 목록으로 돌아가기"}[touchRuntime.language];
   touchElements.grid.replaceChildren();
   for (const question of questions) {
     const button = document.createElement("button");
@@ -216,7 +214,14 @@ function renderQuestions(questions) {
     button.textContent = question.label;
     button.dataset.questionId = question.id;
     button.disabled = !canSubmitTouchQuestion();
-    button.addEventListener("click", () => void submitQuestion(question));
+    button.addEventListener("click", () => {
+      if (question.children) {
+        renderQuestions(question.children, true);
+      } else {
+        renderQuestions(touchRuntime.questions);
+        void submitQuestion(question);
+      }
+    });
     touchElements.grid.append(button);
   }
 }
@@ -224,67 +229,67 @@ function renderQuestions(questions) {
 async function submitQuestion(question) {
   if (!canSubmitTouchQuestion()) return;
   const text = currentTouchText();
-  touchRuntime.pendingQuestion = true;
+  const socket = touchRuntime.socket;
+  touchRuntime.sending = true;
   setButtonsEnabled(false);
   touchElements.title.textContent = text.sending;
   touchElements.message.textContent = question.label;
   try {
     const response = await fetch(
-      `/api/touch/questions/${encodeURIComponent(question.id)}?language=${encodeURIComponent(touchRuntime.language)}`,
+      touchAppPath(`/api/touch/questions/${encodeURIComponent(question.id)}?language=${encodeURIComponent(touchRuntime.language)}`),
       { method: "POST" },
     );
-    if (!response.ok) {
-      if (response.status === 409) {
-        touchRuntime.pendingQuestion = false;
-        touchElements.title.textContent = text.busy;
-        touchElements.message.textContent = text.retry;
-        if (canSubmitTouchQuestion()) setButtonsEnabled(true);
-        return;
-      }
-      throw new Error(`Touch question failed: ${response.status}`);
-    }
-    const result = await response.json();
-    touchRuntime.pendingQuestion = result.queued === true;
-    if (touchRuntime.pendingQuestion) {
-      touchElements.title.textContent = text.queued;
-      touchElements.message.textContent = text.queuedMessage;
-    } else {
-      touchElements.title.textContent = text.willAnswer;
-      touchElements.message.textContent = question.label;
-      setButtonsEnabled(canSubmitTouchQuestion());
-    }
+    if (socket !== touchRuntime.socket || !touchRuntime.sending) return;
+    // The WebSocket owns the lock once the server accepts the question.
+    if (response.ok) return;
+    if (response.status !== 409) throw new Error("Touch question failed");
+    touchRuntime.sending = false;
+    touchElements.title.textContent = text.busy;
+    touchElements.message.textContent = text.retry;
+    setButtonsEnabled(canSubmitTouchQuestion());
   } catch (error) {
+    if (socket !== touchRuntime.socket || !touchRuntime.sending) return;
     console.warn("[TOUCH]", error);
-    touchRuntime.pendingQuestion = false;
+    touchRuntime.sending = false;
     touchElements.title.textContent = text.sendFailed;
     touchElements.message.textContent = text.checkConnection;
-    if (canSubmitTouchQuestion()) setButtonsEnabled(true);
+    setButtonsEnabled(canSubmitTouchQuestion());
   }
 }
 
 function connectTouchSocket() {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(`${protocol}//${location.host}/ws`);
+  const socket = new WebSocket(`${protocol}//${location.host}${touchAppPath("/ws")}`);
   touchRuntime.socket = socket;
   socket.addEventListener("open", () => {
-    touchElements.connection.dataset.connected = "true";
-    touchElements.connection.textContent = currentTouchText().connected;
+    touchRuntime.synchronized = false;
+    touchRuntime.sending = false;
+    touchRuntime.pendingQuestion = false;
     broadcastDisplayLanguage();
+    void loadTouchQuestions();
   });
   socket.addEventListener("message", event => {
     try {
       const payload = JSON.parse(event.data);
       if (payload.type === "state_changed" && payload.state) {
+        touchRuntime.synchronized = true;
+        if (typeof payload.touch_queued === "boolean") {
+          touchRuntime.pendingQuestion = payload.touch_queued;
+        }
         renderState(payload.state);
       } else if (payload.type === "customer_detected") {
         renderState("GREETING");
       } else if (payload.type === "touch_question_queued") {
+        touchRuntime.sending = false;
         touchRuntime.pendingQuestion = true;
         renderState(payload.state || touchRuntime.state);
       } else if (payload.type === "touch_question_started") {
+        touchRuntime.sending = false;
         touchRuntime.pendingQuestion = false;
         renderState("THINKING");
       } else if (payload.type === "touch_answer_started") {
+        touchRuntime.sending = false;
+        touchRuntime.pendingQuestion = false;
         renderState("SPEAKING");
       }
     } catch (error) {
@@ -292,8 +297,7 @@ function connectTouchSocket() {
     }
   });
   socket.addEventListener("close", () => {
-    touchElements.connection.dataset.connected = "false";
-    touchElements.connection.textContent = currentTouchText().reconnecting;
+    touchRuntime.enabled = false;
     setButtonsEnabled(false);
     if (!touchRuntime.reconnectTimer) {
       touchRuntime.reconnectTimer = setTimeout(() => {
@@ -309,14 +313,15 @@ async function loadTouchQuestions() {
   const text = currentTouchText();
   try {
     const response = await fetch(
-      `/api/touch/questions?language=${encodeURIComponent(touchRuntime.language)}`,
+      touchAppPath(`/api/touch/questions?language=${encodeURIComponent(touchRuntime.language)}`),
       { cache: "no-store" },
     );
     if (!response.ok) throw new Error("Touch configuration failed");
     const config = await response.json();
     touchRuntime.enabled = config.enabled === true;
     touchRuntime.questions = Array.isArray(config.questions) ? config.questions : [];
-    renderQuestions(touchRuntime.questions);
+    const children = !foodBack.hidden && touchRuntime.questions.find(item => item.id === "meal-info")?.children;
+    renderQuestions(children || touchRuntime.questions, Boolean(children));
     if (!touchRuntime.enabled) {
       touchElements.title.textContent = text.disabled;
       touchElements.message.textContent = text.checkSettings;
@@ -341,9 +346,6 @@ async function changeTouchLanguage(language) {
   closeLanguageDialog();
   applyTouchLanguage();
   broadcastDisplayLanguage();
-  touchElements.connection.textContent = touchElements.connection.dataset.connected === "true"
-    ? currentTouchText().connected
-    : currentTouchText().connecting;
   await loadTouchQuestions();
 }
 
@@ -355,11 +357,9 @@ async function initializeTouchPanel() {
     console.warn("[TOUCH] Could not load language", error);
   }
   applyTouchLanguage();
-  await loadTouchQuestions();
   connectTouchSocket();
 }
 
-touchElements.fullscreen.addEventListener("click", () => void toggleTouchFullscreen());
 touchElements.language.addEventListener("click", openLanguageDialog);
 touchElements.languageClose.addEventListener("click", closeLanguageDialog);
 touchElements.languageDialog.addEventListener("click", event => {
@@ -371,5 +371,4 @@ touchElements.languageOptions.forEach(option => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") closeLanguageDialog();
 });
-document.addEventListener("fullscreenchange", updateTouchFullscreenButton);
 void initializeTouchPanel();

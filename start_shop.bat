@@ -13,11 +13,23 @@ if not exist ".venv\Scripts\python.exe" (
 set "ICHIGO_VOICEVOX_ENABLED=true"
 set "ICHIGO_QUESTION_ENABLED=true"
 set "ICHIGO_QUESTION_INPUT_MODE=touch"
+set "ICHIGO_HTTPS_TUNNEL_ENABLED=false"
+set "ICHIGO_HTTPS_TUNNEL_HOST=www.48v.me"
+set "ICHIGO_HTTPS_TUNNEL_USER=mitsu.1714"
+set "ICHIGO_HTTPS_TUNNEL_REMOTE_PORT=8766"
+set "ICHIGO_HTTPS_TUNNEL_KEY=%%USERPROFILE%%\.ssh\ichigo_cafe_deploy_ed25519"
+set "ICHIGO_HTTPS_PUBLIC_URL=http://127.0.0.1:8000/"
 if exist ".env" (
   for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
     if /I "%%A"=="VOICEVOX_ENABLED" set "ICHIGO_VOICEVOX_ENABLED=%%B"
     if /I "%%A"=="QUESTION_ENABLED" set "ICHIGO_QUESTION_ENABLED=%%B"
     if /I "%%A"=="QUESTION_INPUT_MODE" set "ICHIGO_QUESTION_INPUT_MODE=%%B"
+    if /I "%%A"=="HTTPS_TUNNEL_ENABLED" set "ICHIGO_HTTPS_TUNNEL_ENABLED=%%B"
+    if /I "%%A"=="HTTPS_TUNNEL_SSH_HOST" set "ICHIGO_HTTPS_TUNNEL_HOST=%%B"
+    if /I "%%A"=="HTTPS_TUNNEL_SSH_USER" set "ICHIGO_HTTPS_TUNNEL_USER=%%B"
+    if /I "%%A"=="HTTPS_TUNNEL_REMOTE_PORT" set "ICHIGO_HTTPS_TUNNEL_REMOTE_PORT=%%B"
+    if /I "%%A"=="HTTPS_TUNNEL_SSH_KEY" set "ICHIGO_HTTPS_TUNNEL_KEY=%%B"
+    if /I "%%A"=="HTTPS_PUBLIC_URL" set "ICHIGO_HTTPS_PUBLIC_URL=%%B"
   )
 )
 if /I "!ICHIGO_QUESTION_ENABLED!"=="false" goto :skip_voicevox
@@ -42,13 +54,7 @@ if errorlevel 1 (
 
 :skip_voicevox
 
-set "ICHIGO_SERVER_READY="
-for /f "tokens=1" %%A in ('netstat -ano ^| findstr /R /C:":8000 .*LISTENING"') do set "ICHIGO_SERVER_READY=1"
-if not defined ICHIGO_SERVER_READY (
-  echo Starting Ichigo Cafe server...
-  start "Ichigo Cafe Server" /D "%~dp0" cmd.exe /k ""%~dp0.venv\Scripts\python.exe" -u -m app"
-)
-
+powershell.exe -NoProfile -Command "Start-Process powershell.exe -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File tools\shop_watchdog.ps1' -WorkingDirectory (Get-Location).Path -WindowStyle Hidden"
 for /L %%S in (1,1,60) do (
   set "ICHIGO_SERVER_READY="
   for /f "tokens=1" %%A in ('netstat -ano ^| findstr /R /C:":8000 .*LISTENING"') do set "ICHIGO_SERVER_READY=1"
@@ -56,11 +62,11 @@ for /L %%S in (1,1,60) do (
   powershell.exe -NoProfile -Command "Start-Sleep -Milliseconds 500"
 )
 
-echo The server did not start. Check the Ichigo Cafe Server window for details.
+echo The server did not start. Check shop-watchdog.log for details.
 pause
 exit /b 1
 
 :server_ready
-
-if not defined ICHIGO_SKIP_BROWSER start "" "http://127.0.0.1:8000/?v=20261125-1"
+if /I "!ICHIGO_HTTPS_TUNNEL_ENABLED!"=="true" powershell.exe -NoProfile -Command "Start-Sleep -Seconds 2"
+if not defined ICHIGO_SKIP_BROWSER start "" "!ICHIGO_HTTPS_PUBLIC_URL!"
 exit /b 0

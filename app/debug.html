@@ -20,7 +20,7 @@ pre{min-height:150px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:24px
 </style>
 <h1>接客システム・開発テスト</h1>
 <p>接客画面を別タブで開き、「接客を開始」を押してください。模擬イベントは本番DBに保存されません。</p>
-<a href="/" target="_blank" rel="noopener">接客画面を開く</a>
+<a href="./" target="_blank" rel="noopener">接客画面を開く</a>
 <p>前回来店からの日数 <input id="days" type="number" min="0" max="36500" value="10"></p>
 <button data-url="/api/debug/new-customer">初来店</button>
 <button id="returning">再来店（日数を指定）</button>
@@ -33,5 +33,5 @@ pre{min-height:150px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:24px
 <button id="gemini-answer">Geminiを明示してテスト（開発用）</button>
 <p>VADを試す場合は、接客画面でマイクを許可してから疑似来店を開始してください。案内終了後にREADYとなり、ボタンなしで質問できます。</p>
 <pre id="result" aria-live="polite">テスト結果が表示されます。</pre>
-<script src="/static/debug.js?v=20261008-2" defer></script>
+<script src="api/debug/ui.js?v=admin-1" defer></script>
 </html>

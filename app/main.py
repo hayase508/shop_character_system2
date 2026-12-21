@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import csv
+import io
 import json
 import logging
 import threading
 from contextlib import asynccontextmanager
+from datetime import datetime, time as datetime_time, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -78,7 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if not pending.acquire(blocking=False):
                     return
                 future = asyncio.run_coroutine_threadsafe(
-                    reception.process_face_encoding(encoding),
+                    reception.camera_observation(encoding),
                     loop,
                 )
 
@@ -224,7 +228,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url="/openapi.json" if app_settings.debug_mode else None,
     )
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
+    allowed_hosts = ["localhost", "127.0.0.1", "[::1]"]
+    if app_settings.public_origin:
+        public_host = urlsplit(app_settings.public_origin).hostname
+        if public_host and public_host not in allowed_hosts:
+            allowed_hosts.append(public_host)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
     app.state.settings = app_settings
     app.state.database = database
     app.state.reception = reception
@@ -250,6 +259,93 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not touch_path.exists():
             raise HTTPException(status_code=503, detail="Touch panel is not installed")
         return FileResponse(touch_path)
+
+    @app.get("/admin", include_in_schema=False)
+    async def admin_panel() -> FileResponse:
+        admin_path = app_settings.static_dir / "admin.html"
+        if not admin_path.exists():
+            raise HTTPException(status_code=503, detail="Admin page is not installed")
+        return FileResponse(admin_path)
+
+    async def build_visitor_report(days: int) -> dict[str, Any]:
+        # Japan has no daylight-saving transition; a fixed UTC+9 offset also
+        # works on Windows installations that do not include the tzdata wheel.
+        local_timezone = timezone(timedelta(hours=9), name="Asia/Tokyo")
+        now = datetime.now(timezone.utc)
+        today = now.astimezone(local_timezone).date()
+        first_date = today - timedelta(days=days - 1)
+        start_at = datetime.combine(
+            first_date,
+            datetime_time.min,
+            tzinfo=local_timezone,
+        ).astimezone(timezone.utc)
+        events = await asyncio.to_thread(
+            database.list_visitor_events,
+            start_at,
+            now + timedelta(seconds=1),
+        )
+        daily = {
+            (first_date + timedelta(days=offset)).isoformat(): {
+                "date": (first_date + timedelta(days=offset)).isoformat(),
+                "new": 0,
+                "returning": 0,
+                "total": 0,
+            }
+            for offset in range(days)
+        }
+        for event in events:
+            date_key = event.detected_at.astimezone(local_timezone).date().isoformat()
+            row = daily.get(date_key)
+            if row is None:
+                continue
+            row[event.visitor_type] += 1
+            row["total"] += 1
+        rows = list(daily.values())
+        new_count = sum(int(row["new"]) for row in rows)
+        returning_count = sum(int(row["returning"]) for row in rows)
+        return {
+            "period": {
+                "days": days,
+                "start_date": first_date.isoformat(),
+                "end_date": today.isoformat(),
+                "timezone": "Asia/Tokyo",
+            },
+            "new": new_count,
+            "returning": returning_count,
+            "total": new_count + returning_count,
+            "daily": rows,
+        }
+
+    @app.get("/api/admin/visitor-summary")
+    async def visitor_summary(
+        days: int = Query(default=30, ge=1, le=366),
+    ) -> dict[str, Any]:
+        try:
+            return await build_visitor_report(days)
+        except Exception as exc:
+            logger.exception("[VISITOR_COUNT] Failed to build report")
+            raise HTTPException(status_code=503, detail="集計データを取得できません") from exc
+
+    @app.get("/api/admin/visitor-counts.csv")
+    async def visitor_counts_csv(
+        days: int = Query(default=30, ge=1, le=366),
+    ) -> Response:
+        try:
+            report = await build_visitor_report(days)
+        except Exception as exc:
+            logger.exception("[VISITOR_COUNT] Failed to export CSV")
+            raise HTTPException(status_code=503, detail="集計データを出力できません") from exc
+        output = io.StringIO()
+        writer = csv.writer(output, lineterminator="\r\n")
+        writer.writerow(["日付", "初来店者数", "リピーター数", "合計"])
+        for row in report["daily"]:
+            writer.writerow([row["date"], row["new"], row["returning"], row["total"]])
+        filename = f"visitor-counts-{report['period']['end_date'].replace('-', '')}.csv"
+        return Response(
+            content="\ufeff" + output.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -416,10 +512,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
         origin = websocket.headers.get("origin")
-        if origin and origin not in {
+        allowed_origins = {
             f"http://{websocket.headers.get('host')}",
             f"https://{websocket.headers.get('host')}",
-        }:
+        }
+        if app_settings.public_origin:
+            allowed_origins.add(app_settings.public_origin)
+        if origin and origin.rstrip("/") not in allowed_origins:
             await websocket.close(code=1008)
             return
         await websocket_manager.connect(websocket)
@@ -687,6 +786,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "gemini_requested": result.gemini_attempted,
         }
 
+    @app.get("/api/debug/ui.js", include_in_schema=False)
+    async def debug_script() -> FileResponse:
+        require_debug_mode()
+        return FileResponse(app_settings.static_dir / "debug.js", media_type="text/javascript")
+
+    @app.get("/api/debug/health", include_in_schema=False)
+    async def debug_health() -> dict[str, Any]:
+        require_debug_mode()
+        return await health()
+
     @app.get("/debug", include_in_schema=False)
     async def debug_page() -> FileResponse:
         require_debug_mode()
@@ -695,7 +804,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def same_origin_mutations(request: Request, call_next):
         origin = request.headers.get("origin")
-        if request.method == "POST" and origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
+        allowed_origins = {str(request.base_url).rstrip("/")}
+        if app_settings.public_origin:
+            allowed_origins.add(app_settings.public_origin)
+        if request.method == "POST" and origin and origin.rstrip("/") not in allowed_origins:
             from fastapi.responses import JSONResponse
             return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
         return await call_next(request)

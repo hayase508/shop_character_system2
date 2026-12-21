@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterator, Sequence
 
-from .models import Customer, VisitResult
+from .models import Customer, VisitResult, VisitorEvent
 
 
 logger = logging.getLogger(__name__)
@@ -77,6 +77,20 @@ class Database:
                 connection.execute(
                     "CREATE INDEX IF NOT EXISTS idx_customers_last_seen_at "
                     "ON customers(last_seen_at)"
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS visitor_events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        visitor_type TEXT NOT NULL
+                            CHECK (visitor_type IN ('new', 'returning')),
+                        detected_at TEXT NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_visitor_events_detected_at "
+                    "ON visitor_events(detected_at)"
                 )
                 columns = {row[1] for row in connection.execute("PRAGMA table_info(customers)")}
                 if "visit_previous_seen_at" not in columns:
@@ -190,6 +204,66 @@ class Database:
             connection.execute("DELETE FROM customers")
             connection.execute("DELETE FROM sqlite_sequence WHERE name = 'customers'")
             connection.commit()
+
+    def clear_visitor_events(self) -> None:
+        with self.connect() as connection:
+            connection.execute("DELETE FROM visitor_events")
+            connection.execute("DELETE FROM sqlite_sequence WHERE name = 'visitor_events'")
+            connection.commit()
+
+    def record_visitor_event(
+        self,
+        visitor_type: str,
+        detected_at: datetime,
+    ) -> VisitorEvent:
+        if visitor_type not in {"new", "returning"}:
+            raise ValueError("visitor_type must be 'new' or 'returning'")
+        timestamp = _datetime_to_text(detected_at)
+        try:
+            with self.connect() as connection:
+                cursor = connection.execute(
+                    "INSERT INTO visitor_events (visitor_type, detected_at) VALUES (?, ?)",
+                    (visitor_type, timestamp),
+                )
+                event_id = int(cursor.lastrowid)
+                connection.commit()
+            return VisitorEvent(event_id, visitor_type, detected_at)
+        except sqlite3.Error:
+            logger.exception("[DB] Failed to record visitor count")
+            raise
+
+    def list_visitor_events(
+        self,
+        start_at: datetime | None = None,
+        end_at: datetime | None = None,
+    ) -> list[VisitorEvent]:
+        clauses: list[str] = []
+        parameters: list[str] = []
+        if start_at is not None:
+            clauses.append("detected_at >= ?")
+            parameters.append(_datetime_to_text(start_at))
+        if end_at is not None:
+            clauses.append("detected_at < ?")
+            parameters.append(_datetime_to_text(end_at))
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        try:
+            with self.connect() as connection:
+                rows = connection.execute(
+                    "SELECT id, visitor_type, detected_at FROM visitor_events"
+                    f"{where} ORDER BY detected_at, id",
+                    parameters,
+                ).fetchall()
+            return [
+                VisitorEvent(
+                    id=int(row["id"]),
+                    visitor_type=str(row["visitor_type"]),
+                    detected_at=_datetime_from_text(row["detected_at"]),
+                )
+                for row in rows
+            ]
+        except sqlite3.Error:
+            logger.exception("[DB] Failed to read visitor counts")
+            raise
 
     def backup(self, destination: Path) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)

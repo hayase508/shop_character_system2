@@ -85,6 +85,7 @@ def test_debug_websocket(app, route, kind, eligible, days):
         ws.send_json({"type": "greeting_finished", "greeting_id": event["greeting_id"]})
         assert ws.receive_json()["state"] == "IDLE"
         assert app.state.database.list_customers() == []
+        assert app.state.database.list_visitor_events() == []
 
 def test_wrong_id_and_observer_cannot_finish(app):
     with client_for(app) as client, client.websocket_connect("ws://localhost/ws") as ws:
@@ -137,6 +138,9 @@ def test_real_path_and_cooldowns(app):
         other = client.portal.call(controller.process_face_encoding, (1.0,) * 128)
         assert other["customer_id"] == "customer_000002"
         assert ws.receive_json()["customer_id"] == "customer_000002"
+        assert [
+            event.visitor_type for event in app.state.database.list_visitor_events()
+        ] == ["new", "new"]
 
 def test_returning_full_path(app):
     with client_for(app) as client, client.websocket_connect("ws://localhost/ws") as ws:
@@ -148,6 +152,44 @@ def test_returning_full_path(app):
         assert received["visit_count"] == 2
         assert received["days_since_last_visit"] == 10
         assert received["discount_eligible"]
+        assert [
+            event.visitor_type for event in app.state.database.list_visitor_events()
+        ] == ["returning"]
+
+def test_admin_visitor_summary_and_csv_are_aggregate_only(app):
+    now = datetime.now(timezone.utc)
+    with client_for(app) as client:
+        app.state.database.record_visitor_event("new", now)
+        app.state.database.record_visitor_event("returning", now)
+        assert client.get("/admin").status_code == 200
+        response = client.get("/api/admin/visitor-summary?days=7")
+        assert response.status_code == 200
+        report = response.json()
+        assert report["new"] == 1
+        assert report["returning"] == 1
+        assert report["total"] == 2
+        assert "customer_id" not in response.text
+        assert "face_encoding" not in response.text
+
+        csv_response = client.get("/api/admin/visitor-counts.csv?days=7")
+        assert csv_response.status_code == 200
+        assert csv_response.content.startswith(b"\xef\xbb\xbf")
+        assert "初来店者数" in csv_response.content.decode("utf-8-sig")
+        assert "customer_id" not in csv_response.text
+
+def test_returning_count_increases_only_for_a_new_visit(app):
+    now = datetime.now(timezone.utc)
+    with client_for(app) as client, client.websocket_connect("ws://localhost/ws") as ws:
+        app.state.database.create_customer(FACE, now - timedelta(days=1))
+        claim(ws)
+        controller = app.state.reception
+        event = client.portal.call(controller.process_face_encoding, FACE)
+        assert event["customer_type"] == "returning"
+        ws.receive_json()
+        assert client.portal.call(controller.process_face_encoding, FACE) is None
+        assert [
+            item.visitor_type for item in app.state.database.list_visitor_events()
+        ] == ["returning"]
 
 def test_disconnect_resets(app):
     with client_for(app) as client:
@@ -212,3 +254,28 @@ def test_origin_and_host(app):
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect("ws://localhost/ws", headers={"origin": "https://example.com"}):
                 pass
+
+def test_configured_https_origin_is_trusted(tmp_path):
+    public_origin = "https://www.48v.me"
+    app = create_app(Settings(
+        database_path=tmp_path / "shop.db",
+        camera_enabled=False,
+        debug_mode=True,
+        question_enabled=False,
+        public_origin=public_origin,
+    ))
+    with client_for(app) as client:
+        # Through the SSH/Apache proxy, the browser Origin is public while the
+        # application-side Host can remain localhost.
+        response = client.post(
+            "/api/debug/new-customer",
+            headers={"origin": public_origin},
+        )
+        assert response.status_code == 409
+        with client.websocket_connect(
+            "ws://localhost/ws",
+            headers={"origin": public_origin},
+        ) as websocket:
+            assert websocket.receive_json()["state"] == "IDLE"
+    with TestClient(app, base_url=public_origin) as public_client:
+        assert public_client.get("/health").status_code == 200

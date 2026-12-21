@@ -11,15 +11,17 @@ from .models import CustomerMatch, VisitResult
 
 FIRST_VISIT_GREETING_LINES = (
     "ご来店ありがとうございます。",
-    "当店では、お代わり自由の豚汁たまご定食を1200円です。",
-    "コーヒーなどのお飲み物は500円でお代わり自由です。",
+    "本日のお食事は1200円、",
+    "ドリンクバーは500円でどちらもお代わり自由です。",
+    "こちらの精算機からお支払いください。",
     "配膳はセルフサービスとなっております。",
     "どうぞごゆっくりお過ごしください。",
 )
 
 RETURNING_DISCOUNT_GREETING_LINES = (
     "いらっしゃいませ。",
-    "QRコードを精算機にかざすと、豚汁たまご定食が500円になります。",
+    "またご来店いただきありがとうございます。",
+    "QRコードを精算機にかざすと、本日のお食事が500円になります。",
 )
 
 
@@ -78,6 +80,9 @@ class CustomerService:
             match.customer.id, now or utc_now(), self.settings.visit_cooldown_minutes,
             self.settings.discount_valid_days,
         )
+
+    def record_visitor_event(self, visitor_type: str, seen_at: datetime) -> None:
+        self.database.record_visitor_event(visitor_type, seen_at)
 
 
 def build_greeting_message(

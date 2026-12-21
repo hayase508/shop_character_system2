@@ -1,5 +1,24 @@
 "use strict";
 
+function detectAppBasePath() {
+  const pathname = String(globalThis.location?.pathname || "/").replace(/\/+$/, "");
+  for (const page of ["/touch", "/admin", "/debug"]) {
+    if (pathname.endsWith(page)) return pathname.slice(0, -page.length);
+  }
+  return pathname;
+}
+
+const APP_BASE_PATH = detectAppBasePath();
+function appPath(path) {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  return `${APP_BASE_PATH}${normalized}`;
+}
+function appResourceUrl(url) {
+  if (typeof url !== "string" || !url.startsWith("/")) return url;
+  if (APP_BASE_PATH && url.startsWith(`${APP_BASE_PATH}/`)) return url;
+  return appPath(url);
+}
+
 const State = Object.freeze({
   IDLE: "IDLE", GREETING: "GREETING", READY: "READY", LISTENING: "LISTENING",
   TRANSCRIBING: "TRANSCRIBING", THINKING: "THINKING", SPEAKING: "SPEAKING",
@@ -41,7 +60,7 @@ const displayText = {
   ja: {
     documentTitle: "いちごうカフェ", shopMark: "いちごうカフェ", shopSubmark: "御食事と珈琲",
     characterLabel: "鬼キャラクター", usageGuideAlt: "お店の利用方法。豚汁・たまご・ご飯のお代わり自由、飲み物、再来店特典、セルフ配膳のご案内",
-    checkoutAlt: "精算機の画面。通常1,200円の定食と、QRコード利用時の500円表示",
+    checkoutAlt: "精算機の画面。通常1,200円の本日のお食事と、QRコード利用時の500円表示",
     audioButton: "接客を開始", fullscreen: "全画面表示", exitFullscreen: "全画面解除",
     voiceCredit: "VOICEVOX:四国めたん", ready: "準備完了", reconnecting: "再接続中",
     welcoming: "お迎えしています", otherDisplay: "別の画面で接客中", preparing: "準備中です",
@@ -61,9 +80,9 @@ const displayText = {
     assistanceAnswer: "何かお困りでしょうか？タッチパネルから私に質問してくださいね。",
   },
   en: {
-    documentTitle: "Ichigo Cafe", shopMark: "Ichigo Cafe", shopSubmark: "Meals & Coffee",
+    documentTitle: "いちごうカフェ", shopMark: "いちごうカフェ", shopSubmark: "Meals & Coffee",
     characterLabel: "Oni attendant", usageGuideAlt: "Guide to meals, free refills, drinks, the return-visit discount, and self-service",
-    checkoutAlt: "Payment screen showing the regular 1,200-yen set meal and the 500-yen QR price",
+    checkoutAlt: "Payment screen showing today’s meal at 1,200 yen and the 500-yen QR price",
     audioButton: "Start service", fullscreen: "Full screen", exitFullscreen: "Exit full screen",
     voiceCredit: "VOICEVOX: Shikoku Metan", ready: "Ready", reconnecting: "Reconnecting",
     welcoming: "Welcoming guests", otherDisplay: "Serving on another display", preparing: "Preparing",
@@ -83,9 +102,9 @@ const displayText = {
     assistanceAnswer: "May I help you? Please select a question on the touch panel.",
   },
   zh: {
-    documentTitle: "一合咖啡馆", shopMark: "一合咖啡馆", shopSubmark: "餐饮与咖啡",
+    documentTitle: "いちごうカフェ", shopMark: "いちごうカフェ", shopSubmark: "餐饮与咖啡",
     characterLabel: "鬼店员", usageGuideAlt: "餐点、免费续加、饮品、再次来店优惠及自助取餐指南",
-    checkoutAlt: "显示普通套餐1,200日元和二维码优惠价500日元的结算画面",
+    checkoutAlt: "显示普通今日餐点1,200日元和二维码优惠价500日元的结算画面",
     audioButton: "开始接待", fullscreen: "全屏显示", exitFullscreen: "退出全屏",
     voiceCredit: "VOICEVOX：四国米丹", ready: "准备完毕", reconnecting: "正在重新连接",
     welcoming: "正在迎接顾客", otherDisplay: "正在其他画面接待", preparing: "准备中",
@@ -105,9 +124,9 @@ const displayText = {
     assistanceAnswer: "您需要帮助吗？请在触摸屏上选择问题。",
   },
   ko: {
-    documentTitle: "이치고 카페", shopMark: "이치고 카페", shopSubmark: "식사와 커피",
+    documentTitle: "いちごうカフェ", shopMark: "いちごうカフェ", shopSubmark: "식사와 커피",
     characterLabel: "도깨비 직원", usageGuideAlt: "식사, 무료 리필, 음료, 재방문 혜택 및 셀프서비스 안내",
-    checkoutAlt: "일반 정식 1,200엔과 QR 할인가 500엔을 표시한 결제 화면",
+    checkoutAlt: "일반 오늘의 식사 1,200엔과 QR 할인가 500엔을 표시한 결제 화면",
     audioButton: "접객 시작", fullscreen: "전체 화면", exitFullscreen: "전체 화면 종료",
     voiceCredit: "VOICEVOX: 시코쿠 메탄", ready: "준비 완료", reconnecting: "다시 연결 중",
     welcoming: "손님을 맞이하고 있습니다", otherDisplay: "다른 화면에서 응대 중", preparing: "준비 중",
@@ -171,7 +190,7 @@ function connectionStatus(connected, label) {
 }
 function connectWebSocket() {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(protocol + "//" + location.host + "/ws");
+  const socket = new WebSocket(protocol + "//" + location.host + appPath("/ws"));
   runtime.socket = socket;
   socket.addEventListener("open", () => {
     runtime.reconnectDelayMs = 1000;
@@ -247,6 +266,9 @@ function handleServerMessage(payload) {
       payload.question,
       payload.answer_language || "ja",
     );
+  } else if (payload.type === "visitor_present" && runtime.state === State.READY &&
+             runtime.questionSessionId === payload.question_session_id) {
+    waitForVisitorDeparture();
   } else if (payload.type === "touch_answer_started") {
     if (questionIdsMatch(payload)) void playQuestionAnswer(payload);
   } else if (payload.type === "assistance_prompt_started" && runtime.displayActive) {
@@ -292,13 +314,14 @@ async function beginGreeting(payload) {
   const isNewCustomer = payload.customer_type === "new";
   document.body.dataset.state = State.GREETING;
   document.body.dataset.customerType = payload.customer_type;
-  // These two supplied image assets contain Japanese text baked into the
-  // pixels. Hide them in translated modes so the screen never mixes an old
-  // Japanese sign with the selected language; the translated subtitles keep
-  // the same guidance available.
-  const showJapaneseGuideImages = isNewCustomer && runtime.displayLanguage === "ja";
-  elements.menuBoard.hidden = !showJapaneseGuideImages;
-  elements.checkoutBoard.hidden = !showJapaneseGuideImages;
+  const showMenu = isNewCustomer && runtime.displayLanguage === "ja";
+  if (showMenu) {
+    const image = elements.usageGuideImage;
+    const guideSource = image.getAttribute("data-guide-src");
+    if (guideSource && image.getAttribute("src") !== guideSource) image.src = guideSource;
+  }
+  elements.menuBoard.hidden = !showMenu;
+  elements.checkoutBoard.hidden = true;
   showQuestionText("");
   const display = currentDisplayText();
   elements.kicker.textContent = isNewCustomer ? display.newKicker : display.returningKicker;
@@ -334,14 +357,15 @@ async function beginGreeting(payload) {
   }
 }
 
-function playRecordedAudio(url, signal, cues = []) {
+function playRecordedAudio(url, signal, cues = [], relative = false) {
   return new Promise(resolve => {
     let done = false;
     let currentCueIndex = -1;
     const audio = elements.greetingAudio;
     const updateSubtitle = () => {
       if (!cues.length) return;
-      const position = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      const elapsed = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      const position = relative ? (audio.duration > 0 ? elapsed / audio.duration : 0) : elapsed;
       let cueIndex = cues.findIndex(cue => position >= cue.start && position < cue.end);
       if (cueIndex < 0) cueIndex = position >= cues[cues.length - 1].end ? cues.length - 1 : 0;
       if (cueIndex !== currentCueIndex) {
@@ -389,43 +413,49 @@ const greetingSubtitleTranslations = {
   en: {
     new: [
       "Thank you for visiting.",
-      "Our tonjiru and egg set meal is 1,200 yen with unlimited refills.",
-      "Coffee and other drinks are 500 yen with unlimited refills.",
+      "Today’s meal costs 1,200 yen.",
+      "The drink bar costs 500 yen. Both include unlimited refills.",
+      "Please pay at this payment machine.",
       "Meal service is self-service.",
       "Please relax and enjoy your time.",
     ],
     returning: ["Welcome back. Thank you for visiting us again. How have you been?"],
     returning_discount: [
       "Welcome.",
-      "Scan your QR code at the payment machine to get the tonjiru and egg set meal for 500 yen.",
+      "Thank you for visiting us again.",
+      "Scan your QR code at the payment machine to get today’s meal for 500 yen.",
     ],
   },
   zh: {
     new: [
       "感谢您的光临。",
-      "本店的猪肉味噌汤鸡蛋套餐可免费续加，价格为1,200日元。",
-      "咖啡等饮品500日元，可无限续杯。",
+      "今日餐点为1,200日元，",
+      "自助饮料吧为500日元，餐点和饮料均可无限续加。",
+      "请在这台结算机上付款。",
       "取餐为自助服务。",
       "请慢慢享用。",
     ],
     returning: ["欢迎再次光临。感谢您再次来到本店。最近过得好吗？"],
     returning_discount: [
       "欢迎光临。",
-      "在结算机上扫描二维码，即可以500日元享用猪肉味噌汤鸡蛋套餐。",
+      "感谢您再次光临。",
+      "在结算机上扫描二维码，即可以500日元享用今日餐点。",
     ],
   },
   ko: {
     new: [
       "방문해 주셔서 감사합니다.",
-      "리필이 자유로운 돼지고기 된장국 달걀 정식은 1,200엔입니다.",
-      "커피 등의 음료는 500엔이며 리필이 자유롭습니다.",
+      "오늘의 식사는 1,200엔이고,",
+      "드링크 바는 500엔으로 둘 다 무제한 리필이 가능합니다.",
+      "이 정산기에서 결제해 주세요.",
       "배식은 셀프서비스입니다.",
       "편안한 시간 보내세요.",
     ],
     returning: ["어서 오세요. 다시 방문해 주셔서 감사합니다. 잘 지내셨나요?"],
     returning_discount: [
       "어서 오세요.",
-      "QR 코드를 결제기에 스캔하면 돼지고기 된장국 달걀 정식을 500엔에 이용할 수 있습니다.",
+      "다시 찾아주셔서 감사합니다.",
+      "QR 코드를 결제기에 스캔하면 오늘의 식사를 500엔에 이용할 수 있습니다.",
     ],
   },
 };
@@ -466,15 +496,19 @@ async function playGreetingVoice(payload, signal) {
 }
 
 function withAssetVersion(url, version) {
-  if (!url || !version) return url;
-  const separator = url.includes("?") ? "&" : "?";
-  return `${url}${separator}v=${encodeURIComponent(version)}`;
+  if (!url) return url;
+  const resourceUrl = appResourceUrl(url);
+  if (!version) return resourceUrl;
+  const separator = resourceUrl.includes("?") ? "&" : "?";
+  return `${resourceUrl}${separator}v=${encodeURIComponent(version)}`;
 }
 
+const preloadedVideoUrls = new Map();
 function setVideoSource(url) {
   if (!url) { markVideoError(true); return; }
-  if (elements.video.getAttribute("src") !== url) {
-    elements.video.src = url;
+  const resourceUrl = preloadedVideoUrls.get(url) || appResourceUrl(url);
+  if (elements.video.getAttribute("src") !== resourceUrl) {
+    elements.video.src = resourceUrl;
     elements.video.load();
   }
 }
@@ -487,9 +521,9 @@ async function preloadCharacterVideos(videos = {}) {
     videos.returning,
   ].filter(url => typeof url === "string" && url.startsWith("/static/videos/")))];
   await Promise.allSettled(urls.map(async url => {
-    const response = await fetch(url, { cache: "force-cache" });
+    const response = await fetch(appResourceUrl(url), { cache: "force-cache" });
     if (!response.ok) throw new Error(`Video preload failed: ${response.status}`);
-    await response.arrayBuffer();
+    preloadedVideoUrls.set(url, URL.createObjectURL(await response.blob()));
   }));
 }
 function markVideoError(failed) {
@@ -591,24 +625,24 @@ function answerDisplayText(language = runtime.displayLanguage) {
   const text = {
     ja: {
       kicker: "鬼からの回答", title: "お答えします", customer: "お客さま",
-      assistanceKicker: "鬼からのご案内", assistanceTitle: "何かお困りですか？",
+      assistanceKicker: "鬼からのご案内",
       received: "ご質問を受け付けました", thinking: "回答を考えています…",
       wait: "もう少々お待ちください",
     },
     en: {
       kicker: "Answer from the attendant", title: "Here is the answer", customer: "Guest",
-      assistanceKicker: "Message from the attendant", assistanceTitle: "May I help you?",
+      assistanceKicker: "Message from the attendant",
       received: "Your question has been received", thinking: "Preparing the answer…",
       wait: "Please wait a moment",
     },
     zh: {
       kicker: "鬼店员的回答", title: "为您回答", customer: "顾客",
-      assistanceKicker: "鬼店员的提示", assistanceTitle: "您需要帮助吗？",
+      assistanceKicker: "鬼店员的提示",
       received: "已收到您的问题", thinking: "正在准备回答…", wait: "请稍候",
     },
     ko: {
       kicker: "도깨비 직원의 답변", title: "답변해 드리겠습니다", customer: "고객",
-      assistanceKicker: "도깨비 직원의 안내", assistanceTitle: "도와드릴까요?",
+      assistanceKicker: "도깨비 직원의 안내",
       received: "질문을 받았습니다", thinking: "답변을 준비하고 있습니다…",
       wait: "잠시 기다려 주세요",
     },
@@ -1095,11 +1129,23 @@ function renderReadyText() {
   elements.kicker.textContent = text.readyKicker;
   if (touchEnabled) {
     elements.title.textContent = text.touchTitle;
-    elements.message.textContent = text.touchMessage;
+    elements.message.textContent = "";
   } else {
     elements.title.textContent = text.askTitle;
     elements.message.textContent = text.askMessage;
   }
+}
+
+let departureTimer;
+function waitForVisitorDeparture() {
+  clearTimeout(departureTimer);
+  const sessionId = runtime.questionSessionId;
+  departureTimer = setTimeout(() => {
+    if (runtime.state !== State.READY || runtime.questionSessionId !== sessionId) return;
+    elements.video.loop = true;
+    setVideoSource(runtime.config.videos.idle);
+    elements.video.play()?.catch(() => markVideoError(true));
+  }, 5000);
 }
 
 async function enterReady(payload) {
@@ -1124,6 +1170,8 @@ async function enterReady(payload) {
   delete document.body.dataset.customerType;
   elements.menuBoard.hidden = true;
   elements.checkoutBoard.hidden = true;
+  elements.video.pause();
+  waitForVisitorDeparture();
   renderReadyText();
   showQuestionText("");
   if (microphoneEnabled && runtime.microphoneGranted === true) {
@@ -1302,7 +1350,7 @@ async function completeDetectedSpeech(microphone, event) {
   }
   try {
     const response = await fetch(
-      `/api/questions/${encodeURIComponent(sessionId)}/${encodeURIComponent(questionId)}` +
+      appPath(`/api/questions/${encodeURIComponent(sessionId)}/${encodeURIComponent(questionId)}`) +
       `?duration_ms=${Math.round(event.durationMs)}`,
       { method: "POST", headers: { "Content-Type": mimeType }, body: audio },
     );
@@ -1340,7 +1388,8 @@ async function playQuestionAnswer(payload) {
     payload.answer_source,
     answerLanguage,
   );
-  const displayImageUrl = answerLanguage === "ja"
+  const isPricingPoster = payload.display_image_url === "/static/images/revisit-benefit.png";
+  const displayImageUrl = (answerLanguage === "ja" || isPricingPoster || ["/static/images/serving-table.png", "/static/images/drink-station.jpg", "/static/images/dining-cabins.jpg"].includes(payload.display_image_url))
     && typeof payload.display_image_url === "string"
     && payload.display_image_url.startsWith("/static/images/")
     ? payload.display_image_url
@@ -1348,7 +1397,7 @@ async function playQuestionAnswer(payload) {
   elements.menuBoard.hidden = true;
   elements.checkoutBoard.hidden = !displayImageUrl;
   if (displayImageUrl) {
-    elements.checkoutImage.src = displayImageUrl;
+    elements.checkoutImage.src = appResourceUrl(isPricingPoster ? displayImageUrl + "?v=dfab059f" : displayImageUrl);
     elements.checkoutImage.alt = typeof payload.display_image_alt === "string"
       ? payload.display_image_alt
       : "ご案内画像";
@@ -1358,7 +1407,7 @@ async function playQuestionAnswer(payload) {
   } else {
     delete document.body.dataset.answerImage;
   }
-  const audioUrl = payload.audio_url || (payload.audio_base64
+  const audioUrl = (payload.audio_url ? appResourceUrl(payload.audio_url) : null) || (payload.audio_base64
     ? `data:${payload.audio_mime_type || "audio/wav"};base64,${payload.audio_base64}`
     : null);
   let watchdog;
@@ -1416,15 +1465,83 @@ async function playQuestionAnswer(payload) {
   }
 }
 
-async function playAnswerVoice(audioUrl, spokenAnswer, displayAnswer, signal) {
-  if (audioUrl) {
-    elements.message.textContent = displayAnswer;
-    const played = await playRecordedAudio(audioUrl, signal);
-    if (played || signal.aborted) return;
+function answerPages(text) {
+  const message = elements.message;
+  if (!message.clientWidth || !message.cloneNode) return [text];
+  const probe = message.cloneNode(false);
+  probe.removeAttribute("id");
+  const style = getComputedStyle(message);
+  const limit = parseFloat(style.lineHeight) * 2 + 1;
+  Object.assign(probe.style, {
+    position: "absolute", visibility: "hidden", display: "block",
+    width: message.clientWidth + "px", height: "auto", maxHeight: "none",
+    minHeight: "0", font: style.font, lineHeight: style.lineHeight,
+  });
+  message.parentNode.appendChild(probe);
+  const pages = [];
+  let page = "";
+  function append(token) {
+    probe.textContent = page + token;
+    if (probe.offsetHeight <= limit) { page += token; return; }
+    if (page.trim()) pages.push(page.trim());
+    page = token.trimStart();
+    probe.textContent = page;
+    if (probe.offsetHeight > limit && Array.from(page).length > 1) {
+      const letters = Array.from(page);
+      page = "";
+      for (const letter of letters) append(letter);
+    }
   }
-  await speak(spokenAnswer, signal, "ja", displayAnswer);
+  try {
+    for (const phrase of text.match(/[^。！？!?.,，、]+[。！？!?.,，、]?|./gu) || [text]) {
+      probe.textContent = page + phrase;
+      if (probe.offsetHeight <= limit) { page += phrase; continue; }
+      if (page.trim()) pages.push(page.trim());
+      page = "";
+      for (const token of phrase.match(/\S+\s*|\s+/gu) || [phrase]) append(token);
+    }
+    if (page.trim()) pages.push(page.trim());
+    return pages.length ? pages : [text];
+  } finally { probe.remove(); }
 }
 
+async function playAnswerVoice(audioUrl, spokenAnswer, displayAnswer, signal) {
+  const pages = answerPages(displayAnswer);
+  const total = pages.reduce((sum, page) => sum + page.length, 0);
+  let offset = 0;
+  const cues = pages.map(text => {
+    const start = offset;
+    offset += text.length / (total || 1);
+    return { text, start, end: offset };
+  });
+  if (audioUrl && await playRecordedAudio(audioUrl, signal, cues, true)) return;
+  if (signal.aborted) return;
+  if (pages.length === 1) {
+    await speak(spokenAnswer, signal, "ja", displayAnswer);
+    return;
+  }
+  // Preserve the Japanese narration while stepping through translated pages.
+  const started = performance.now();
+  const duration = Math.max(3000, spokenAnswer.length * 180);
+  const timer = setInterval(() => {
+    const progress = (performance.now() - started) / duration;
+    elements.message.textContent = (cues.find(cue => progress < cue.end) || cues[cues.length - 1]).text;
+  }, 150);
+  try {
+    elements.message.textContent = pages[0];
+    const spoken = await speakSentence(spokenAnswer, signal, "ja");
+    clearInterval(timer);
+    if (!spoken && !signal.aborted) {
+      for (const page of pages) {
+        if (signal.aborted) break;
+        elements.message.textContent = page;
+        await waitForReading(page, signal);
+      }
+    } else if (!signal.aborted) {
+      elements.message.textContent = pages[pages.length - 1];
+    }
+  } finally { clearInterval(timer); }
+}
 function renderQuestionState(state, question = "", language = runtime.displayLanguage) {
   runtime.state = state;
   document.body.dataset.state = state;
@@ -1452,8 +1569,7 @@ function renderAnswer(question, answer, source = "", language = "ja") {
   const displayText = answerDisplayText(language);
   elements.kicker.textContent = isAssistancePrompt
     ? displayText.assistanceKicker : displayText.kicker;
-  elements.title.textContent = isAssistancePrompt
-    ? displayText.assistanceTitle : displayText.title;
+  elements.title.textContent = isAssistancePrompt || source === "touch_panel" ? "" : displayText.title;
   elements.message.textContent = answer || currentDisplayText().wait;
   showQuestionText(question ? `${displayText.customer}「${question}」` : "");
 }
@@ -1614,7 +1730,7 @@ async function initialize() {
     applyDisplayLanguage("ja");
   }
   try {
-    const response = await fetch("/api/config", { cache: "no-store" });
+    const response = await fetch(appPath("/api/config"), { cache: "no-store" });
     if (!response.ok) throw new Error("Configuration request failed");
     runtime.config = await response.json();
     void preloadCharacterVideos(runtime.config.videos);
@@ -1632,7 +1748,7 @@ async function initialize() {
 async function loadSubtitleCues(cueUrls = {}) {
   const cueEntries = await Promise.all(Object.entries(cueUrls).map(async ([name, url]) => {
     try {
-      const response = await fetch(url, { cache: "no-store" });
+      const response = await fetch(appResourceUrl(url), { cache: "no-store" });
       if (!response.ok) throw new Error(`Subtitle request failed: ${response.status}`);
       const cues = await response.json();
       if (!Array.isArray(cues)) throw new Error("Subtitle data is not an array");
