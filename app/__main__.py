@@ -10,6 +10,8 @@ if __name__ == "__main__":
         host=settings.host,
         port=settings.port,
         workers=1,
+        ws_max_size=256 * 1024,
+        ws_max_queue=4,
         log_level=settings.log_level.lower(),
         access_log=settings.access_log,
     )

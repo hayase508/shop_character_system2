@@ -34,13 +34,13 @@ class FaceService:
         self.cv2 = cv2
         self.face_recognition = face_recognition
 
-    def extract_encodings(self, frame: Any) -> list[tuple[float, ...]]:
+    def extract_encodings(self, frame: Any, *, scale: float | None = None) -> list[tuple[float, ...]]:
         try:
             resized = self.cv2.resize(
                 frame,
                 (0, 0),
-                fx=self.settings.face_image_scale,
-                fy=self.settings.face_image_scale,
+                fx=scale or self.settings.face_image_scale,
+                fy=scale or self.settings.face_image_scale,
             )
             rgb_frame = self.cv2.cvtColor(resized, self.cv2.COLOR_BGR2RGB)
             locations = self.face_recognition.face_locations(

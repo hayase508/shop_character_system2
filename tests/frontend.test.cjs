@@ -4,7 +4,7 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
 
-function setup(pathname = "/") {
+function setup(pathname = "/", search = "") {
   class Element extends EventTarget {
     constructor() {
       super(); this.dataset = {}; this.textContent = ""; this.src = "";
@@ -44,11 +44,12 @@ function setup(pathname = "/") {
     idle_title: "いらっしゃいませ", idle_message: "お待ちください", greeting_timeout_seconds: 30 };
   const context = vm.createContext({
     window: { speechSynthesis: speech, AudioContext }, document: { getElementById: get, body: { dataset: {} } },
-    location: { protocol: "http:", host: "localhost", pathname },
+    location: { protocol: "http:", host: "localhost", pathname, search },
     fetch: async () => ({ ok: true, json: async () => config }), WebSocket: Socket,
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
     AbortController, setTimeout, clearTimeout, console,
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/connection.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../static/script.js"), "utf8"), context);
   const run = code => vm.runInContext(code, context);
   return { run, get, speech, audioContexts };
@@ -526,4 +527,33 @@ test("SPEAKING state never accepts a new greeting", async () => {
   run('runtime.displayActive = true; runtime.state = State.SPEAKING');
   run("handleServerMessage(" + JSON.stringify(event) + ")");
   assert.equal(run("runtime.state"), "SPEAKING");
+});
+
+test("browser camera is opt-in and stops on disconnect", async () => {
+  const { run } = setup("/", "?camera=browser");
+  await flush();
+  run("announceDisplay()");
+  assert.equal(run("runtime.socket.sent[0].camera"), "browser");
+  run("globalThis.stopped = false; cameraSession = {stream:{getTracks:()=>[{stop:()=>{stopped=true}}]},video:{},canvas:{}}; runtime.socket.close(); clearTimeout(runtime.reconnectTimer)");
+  assert.equal(run("stopped && cameraSession === null"), true);
+  const local = setup();
+  await flush();
+  local.run("announceDisplay()");
+  assert.equal(local.run("runtime.socket.sent[0].camera"), undefined);
+});
+
+test("previous display retries after an old connection temporarily owns the slot", async () => {
+  const { run } = setup();
+  await flush();
+  run(`runtime.enabled = true; runtime.displayActive = true;
+       globalThis.tasks = new Map();
+       globalThis.setTimeout = (fn, ms) => { tasks.set(ms, fn); return ms; };
+       globalThis.clearTimeout = ms => tasks.delete(ms);
+       runtime.socket.close();
+       tasks.get(1000)();
+       handleServerMessage({type:"display_role", active:false});
+       tasks.get(3000)();`);
+  assert.equal(run("runtime.socket.sent[0].type"), "display_ready");
+  run('handleServerMessage({type:"display_role", active:true})');
+  assert.equal(run("runtime.displayActive && !tasks.has(3000)"), true);
 });

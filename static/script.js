@@ -47,7 +47,7 @@ const elements = {
 const runtime = {
   state: State.IDLE, socket: null, activeGreetingId: null,
   enabled: false, displayActive: false, abort: null, answerAbort: null,
-  utterance: null, reconnectDelayMs: 1000, reconnectTimer: null,
+  utterance: null, reconnectTimer: null,
   config: null, subtitleCues: {}, microphoneGranted: null, microphone: null,
   microphoneConstraints: null, microphoneDeviceLabel: "",
   audioContext: null, assistanceMicrophone: null, assistanceTimer: null,
@@ -188,51 +188,149 @@ function connectionStatus(connected, label) {
   elements.connection.dataset.connected = String(connected);
   elements.connectionLabel.textContent = label;
 }
+const useBrowserCamera = /(?:^|[?&])camera=browser(?:&|$)/.test(location.search || "");
+let cameraSession = null;
+
+function announceDisplay() {
+  send(useBrowserCamera ? { type: "display_ready", camera: "browser" } : { type: "display_ready" });
+}
+
+function stopBrowserCamera() {
+  const session = cameraSession;
+  cameraSession = null;
+  if (!session) return;
+  clearTimeout(session.timer);
+  clearTimeout(session.deadline);
+  session.stream?.getTracks().forEach(track => track.stop());
+  session.video.srcObject = null;
+  session.canvas.width = 0;
+}
+
+function cameraProblem() {
+  stopBrowserCamera();
+  const button = document.getElementById("cameraRetry");
+  button.textContent = ({
+    ja: "カメラを確認・再試行", en: "Check camera and retry",
+    zh: "检查摄像头并重试", ko: "카메라 확인 후 재시도",
+  })[runtime.displayLanguage];
+  button.hidden = false;
+  button.onclick = () => {
+    button.hidden = true;
+    announceDisplay();
+  };
+}
+
+async function startBrowserCamera(socket) {
+  stopBrowserCamera();
+  document.getElementById("cameraRetry").hidden = true;
+  const video = document.createElement("video");
+  const canvas = document.createElement("canvas");
+  const session = { video, canvas, socket };
+  cameraSession = session;
+  const current = () => cameraSession === session && runtime.socket === socket &&
+    runtime.displayActive && socket.readyState === WebSocket.OPEN;
+  const ready = () => current() && !document.hidden &&
+    (runtime.state === State.IDLE || runtime.state === State.READY);
+  video.muted = true;
+  video.playsInline = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 10 } },
+      audio: false,
+    });
+    if (!current()) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    session.stream = stream;
+    stream.getVideoTracks()[0].onended = () => { if (current()) cameraProblem(); };
+    video.srcObject = stream;
+    await video.play();
+    if (!current()) return;
+    const factor = Math.min(1, 640 / video.videoWidth, 480 / video.videoHeight);
+    canvas.width = Math.floor(video.videoWidth * factor);
+    canvas.height = Math.floor(video.videoHeight * factor);
+    const ctx = canvas.getContext("2d");
+    function sample() {
+      if (!current()) return;
+      session.timer = setTimeout(sample, 350);
+      if (!ready() || session.busy || socket.bufferedAmount || video.readyState < 2 ||
+          session.lastTime === video.currentTime) return;
+      session.lastTime = video.currentTime;
+      session.busy = true;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(blob => {
+        if (!ready()) { session.busy = false; return; }
+        if (!blob || blob.size > 192 * 1024) { cameraProblem(); return; }
+        socket.send(blob);
+        session.deadline = setTimeout(() => { if (current()) displayLink.reset(); }, 10000);
+      }, "image/jpeg", 0.78);
+    }
+    sample();
+  } catch (error) {
+    if (current()) cameraProblem();
+  }
+}
+
+let displayLink;
+let roleRetry;
+let restoreDisplay = false;
+
+function restoreDisplayRole() {
+  if (!runtime.enabled) return;
+  announceDisplay();
+  if (runtime.microphoneGranted !== null) {
+    send({
+      type: "question_capability",
+      available: runtime.microphoneGranted,
+      microphone_label: runtime.microphoneDeviceLabel || null,
+    });
+  }
+}
+
 function connectWebSocket() {
-  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(protocol + "//" + location.host + appPath("/ws"));
-  runtime.socket = socket;
-  socket.addEventListener("open", () => {
-    runtime.reconnectDelayMs = 1000;
-    connectionStatus(true, currentDisplayText().ready);
-    if (runtime.enabled) {
-      send({ type: "display_ready" });
-      if (runtime.microphoneGranted !== null) {
-        send({
-          type: "question_capability",
-          available: runtime.microphoneGranted,
-          microphone_label: runtime.microphoneDeviceLabel || null,
-        });
-      }
-    }
+  displayLink = kioskConnection(runtime, appPath("/ws"), {
+    open() {
+      connectionStatus(true, currentDisplayText().ready);
+      restoreDisplayRole();
+      if (elements.video.error) elements.video.load();
+    },
+    message: handleServerMessage,
+    close() {
+      clearTimeout(roleRetry);
+      restoreDisplay ||= runtime.displayActive;
+      runtime.displayActive = false;
+      stopBrowserCamera();
+      if (useBrowserCamera) document.getElementById("cameraRetry").hidden = true;
+      returnToIdle();
+      connectionStatus(false, currentDisplayText().reconnecting);
+    },
   });
-  socket.addEventListener("message", event => {
-    try { handleServerMessage(JSON.parse(event.data)); }
-    catch (error) { console.error("[WEBSOCKET]", error); }
-  });
-  socket.addEventListener("close", () => {
-    runtime.displayActive = false;
-    returnToIdle();
-    connectionStatus(false, currentDisplayText().reconnecting);
-    if (!runtime.reconnectTimer) {
-      runtime.reconnectTimer = setTimeout(() => {
-        runtime.reconnectTimer = null;
-        connectWebSocket();
-      }, runtime.reconnectDelayMs);
-      runtime.reconnectDelayMs = Math.min(runtime.reconnectDelayMs * 2, 15000);
-    }
-  });
-  socket.addEventListener("error", () => socket.close());
 }
 
 function handleServerMessage(payload) {
-  if (payload.type === "display_language_changed") {
+  if (payload.type === "camera_ack" && cameraSession) {
+    clearTimeout(cameraSession.deadline);
+    cameraSession.busy = false;
+    if (payload.status === "error") cameraProblem();
+  } else if (payload.type === "display_language_changed") {
     applyDisplayLanguage(payload.language);
     try { localStorage.setItem("ichigoTouchLanguage", runtime.displayLanguage); }
     catch (error) { console.debug("[LANGUAGE] Could not save language", error); }
   } else if (payload.type === "display_role") {
     if (payload.language) applyDisplayLanguage(payload.language);
     runtime.displayActive = payload.active;
+    clearTimeout(roleRetry);
+    if (payload.active) restoreDisplay = false;
+    else if (restoreDisplay && runtime.enabled) {
+      // The old display may still own the server slot until its TCP timeout.
+      roleRetry = setTimeout(restoreDisplayRole, 3000);
+    }
+    if (useBrowserCamera && runtime.config?.camera_enabled !== false) {
+      if (!payload.active) stopBrowserCamera();
+      else if (payload.camera === "browser") void startBrowserCamera(runtime.socket);
+      else cameraProblem();
+    }
     elements.audioButton.dataset.enabled = String(payload.active);
     const text = currentDisplayText();
     connectionStatus(true, payload.active ? text.welcoming : text.otherDisplay);
@@ -507,7 +605,7 @@ const preloadedVideoUrls = new Map();
 function setVideoSource(url) {
   if (!url) { markVideoError(true); return; }
   const resourceUrl = preloadedVideoUrls.get(url) || appResourceUrl(url);
-  if (elements.video.getAttribute("src") !== resourceUrl) {
+  if (elements.video.error || elements.video.getAttribute("src") !== resourceUrl) {
     elements.video.src = resourceUrl;
     elements.video.load();
   }
@@ -1637,7 +1735,7 @@ function renderIdleText() {
   const text = currentDisplayText();
   elements.kicker.textContent = text.idleKicker;
   elements.title.textContent = text.idleTitle;
-  elements.message.textContent = text.idleMessage;
+  elements.message.textContent = runtime.config?.camera_enabled === false ? text.touchTitle : text.idleMessage;
 }
 
 function returnToIdle() {
@@ -1680,7 +1778,7 @@ async function enableAudio() {
       runtime.config?.assistance_voice?.enabled) {
     void prepareAudioContext();
   }
-  send({ type: "display_ready" });
+  announceDisplay();
   runtime.assistanceSuppressed = true;
   const permission = requestMicrophoneCapability();
   void speakSentence("いらっしゃいませ。", new AbortController().signal)
@@ -1730,7 +1828,7 @@ async function initialize() {
     applyDisplayLanguage("ja");
   }
   try {
-    const response = await fetch(appPath("/api/config"), { cache: "no-store" });
+    const response = await fetch(appPath("/api/config"), { cache: "no-store", signal: kioskTimeout() });
     if (!response.ok) throw new Error("Configuration request failed");
     runtime.config = await response.json();
     void preloadCharacterVideos(runtime.config.videos);
@@ -1748,7 +1846,7 @@ async function initialize() {
 async function loadSubtitleCues(cueUrls = {}) {
   const cueEntries = await Promise.all(Object.entries(cueUrls).map(async ([name, url]) => {
     try {
-      const response = await fetch(appResourceUrl(url), { cache: "no-store" });
+      const response = await fetch(appResourceUrl(url), { cache: "no-store", signal: kioskTimeout() });
       if (!response.ok) throw new Error(`Subtitle request failed: ${response.status}`);
       const cues = await response.json();
       if (!Array.isArray(cues)) throw new Error("Subtitle data is not an array");

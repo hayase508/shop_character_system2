@@ -49,9 +49,12 @@ $sshArguments = @(
     "-o", "IdentitiesOnly=yes",
     "-o", "StrictHostKeyChecking=accept-new",
     "-o", "ExitOnForwardFailure=yes",
-    "-o", "ServerAliveInterval=30",
-    "-o", "ServerAliveCountMax=3",
-    "-N", "-T",
+    "-o", "ServerAliveInterval=10",
+    "-o", "ServerAliveCountMax=2",
+    "-o", "ConnectTimeout=6",
+    "-o", "ControlMaster=no",
+    "-o", "ControlPath=none",
+    "-T",
     "-R", "127.0.0.1:${RemotePort}:127.0.0.1:${LocalPort}",
     "${SshUser}@${SshHost}"
 )
@@ -59,8 +62,18 @@ $sshArguments = @(
 try {
     Write-Output "[HTTPS] Tunnel manager started: ${SshUser}@${SshHost} remote=$RemotePort local=$LocalPort"
     while ($true) {
-        & $sshCommand @sshArguments
-        Write-Warning "[HTTPS] SSH tunnel exited with code $LASTEXITCODE; reconnecting in 3 seconds."
+        $guard = Get-Content -Raw -Encoding ASCII -LiteralPath "$PSScriptRoot\tunnel_guard.py"
+        $guard | & $sshCommand @sshArguments "exec python3 -u - $RemotePort"
+        $code = $LASTEXITCODE
+        $message = "[HTTPS] port=$RemotePort SSH exited with code $code; reconnecting in 3 seconds."
+        Write-Warning $message
+        try {
+            $log = Join-Path (Split-Path -Parent $PSScriptRoot) "tunnel-$RemotePort.log"
+            if ((Test-Path $log) -and (Get-Item $log).Length -gt 1MB) {
+                Move-Item -LiteralPath $log -Destination "$log.old.log" -Force
+            }
+            Add-Content -LiteralPath $log -Encoding UTF8 -Value "$(Get-Date -Format s) $message"
+        } catch { Write-Warning "Cannot write tunnel log" }
         Start-Sleep -Seconds 3
     }
 }

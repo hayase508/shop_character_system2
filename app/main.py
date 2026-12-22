@@ -415,6 +415,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except OSError:
                 continue
         return {
+            "camera_enabled": app_settings.camera_enabled,
             "videos": {
                 "idle": app_settings.idle_video_url,
                 "new": app_settings.welcome_video_url,
@@ -525,7 +526,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             await websocket.send_json(await reception.snapshot())
             while True:
-                raw_payload = await websocket.receive_text()
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                camera = app.state.camera
+                if message.get("bytes") is not None:
+                    data = message["bytes"]
+                    if not (camera and camera.browser and websocket_manager.is_display(websocket)):
+                        await websocket.close(code=1008)
+                        break
+                    if not 0 < len(data) <= 192 * 1024:
+                        await websocket.close(code=1009)
+                        break
+                    if reception.camera_processing_allowed():
+                        camera.browser.offer(data)
+                    del data, message
+                    await websocket.send_json({"type": "camera_ack", "status": camera.status()["status"]})
+                    continue
+                raw_payload = message["text"]
                 if not raw_payload.strip():
                     logger.debug("[WEBSOCKET] Ignoring empty client message")
                     continue
@@ -543,6 +561,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "type": "display_role",
                         "active": owner,
                     }
+                    if owner and camera:
+                        camera.select_browser(payload.get("camera") == "browser")
+                        if camera.browser:
+                            role_payload["camera"] = "browser"
                     # Preserve the original protocol shape for the default
                     # language while restoring a non-Japanese selection after
                     # a main-display reconnect.
@@ -668,6 +690,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             was_display = websocket_manager.is_display(websocket)
             await websocket_manager.disconnect(websocket)
+            if app.state.camera and not websocket_manager.display_ready():
+                app.state.camera.select_browser(False)
             if was_display:
                 await reception.abort_active()
 

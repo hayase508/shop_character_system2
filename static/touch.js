@@ -230,16 +230,22 @@ async function submitQuestion(question) {
   if (!canSubmitTouchQuestion()) return;
   const text = currentTouchText();
   const socket = touchRuntime.socket;
-  touchRuntime.sending = true;
+  // Never replay a POST. Reconnect for an authoritative snapshot if its result is lost.
+  const attempt = {};
+  touchRuntime.sending = attempt;
+  clearTimeout(sendDeadline);
+  sendDeadline = setTimeout(() => {
+    if (touchRuntime.sending === attempt) touchLink.reset();
+  }, 12000);
   setButtonsEnabled(false);
   touchElements.title.textContent = text.sending;
   touchElements.message.textContent = question.label;
   try {
     const response = await fetch(
       touchAppPath(`/api/touch/questions/${encodeURIComponent(question.id)}?language=${encodeURIComponent(touchRuntime.language)}`),
-      { method: "POST" },
+      { method: "POST", signal: kioskTimeout() },
     );
-    if (socket !== touchRuntime.socket || !touchRuntime.sending) return;
+    if (socket !== touchRuntime.socket || touchRuntime.sending !== attempt) return;
     // The WebSocket owns the lock once the server accepts the question.
     if (response.ok) return;
     if (response.status !== 409) throw new Error("Touch question failed");
@@ -248,31 +254,30 @@ async function submitQuestion(question) {
     touchElements.message.textContent = text.retry;
     setButtonsEnabled(canSubmitTouchQuestion());
   } catch (error) {
-    if (socket !== touchRuntime.socket || !touchRuntime.sending) return;
+    if (socket !== touchRuntime.socket || touchRuntime.sending !== attempt) return;
     console.warn("[TOUCH]", error);
-    touchRuntime.sending = false;
+    touchLink.reset();
     touchElements.title.textContent = text.sendFailed;
     touchElements.message.textContent = text.checkConnection;
     setButtonsEnabled(canSubmitTouchQuestion());
   }
 }
 
+let touchLink;
+let catalogVersion = 0;
+let catalogRetry;
+let sendDeadline;
+
 function connectTouchSocket() {
-  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(`${protocol}//${location.host}${touchAppPath("/ws")}`);
-  touchRuntime.socket = socket;
-  socket.addEventListener("open", () => {
-    touchRuntime.synchronized = false;
-    touchRuntime.sending = false;
-    touchRuntime.pendingQuestion = false;
-    broadcastDisplayLanguage();
-    void loadTouchQuestions();
-  });
-  socket.addEventListener("message", event => {
-    try {
-      const payload = JSON.parse(event.data);
+  touchLink = kioskConnection(touchRuntime, touchAppPath("/ws"), {
+    open() {
+      broadcastDisplayLanguage();
+      void loadTouchQuestions();
+    },
+    message(payload) {
       if (payload.type === "state_changed" && payload.state) {
         touchRuntime.synchronized = true;
+        if (payload.state === "IDLE") touchRuntime.pendingQuestion = false;
         if (typeof payload.touch_queued === "boolean") {
           touchRuntime.pendingQuestion = payload.touch_queued;
         }
@@ -292,32 +297,34 @@ function connectTouchSocket() {
         touchRuntime.pendingQuestion = false;
         renderState("SPEAKING");
       }
-    } catch (error) {
-      console.warn("[TOUCH] Invalid message", error);
-    }
+    },
+    close() {
+      catalogVersion++;
+      clearTimeout(catalogRetry);
+      clearTimeout(sendDeadline);
+      touchRuntime.enabled = false;
+      touchRuntime.synchronized = false;
+      touchRuntime.pendingQuestion = false;
+      touchRuntime.sending = false;
+      setButtonsEnabled(false);
+    },
   });
-  socket.addEventListener("close", () => {
-    touchRuntime.enabled = false;
-    setButtonsEnabled(false);
-    if (!touchRuntime.reconnectTimer) {
-      touchRuntime.reconnectTimer = setTimeout(() => {
-        touchRuntime.reconnectTimer = null;
-        connectTouchSocket();
-      }, 1500);
-    }
-  });
-  socket.addEventListener("error", () => socket.close());
 }
 
 async function loadTouchQuestions() {
+  const version = ++catalogVersion;
+  clearTimeout(catalogRetry);
+  touchRuntime.enabled = false;
+  setButtonsEnabled(false);
   const text = currentTouchText();
   try {
     const response = await fetch(
       touchAppPath(`/api/touch/questions?language=${encodeURIComponent(touchRuntime.language)}`),
-      { cache: "no-store" },
+      { cache: "no-store", signal: kioskTimeout() },
     );
     if (!response.ok) throw new Error("Touch configuration failed");
     const config = await response.json();
+    if (version !== catalogVersion) return;
     touchRuntime.enabled = config.enabled === true;
     touchRuntime.questions = Array.isArray(config.questions) ? config.questions : [];
     const children = !foodBack.hidden && touchRuntime.questions.find(item => item.id === "meal-info")?.children;
@@ -327,6 +334,8 @@ async function loadTouchQuestions() {
       touchElements.message.textContent = text.checkSettings;
     }
   } catch (error) {
+    if (version !== catalogVersion) return;
+    catalogRetry = setTimeout(loadTouchQuestions, 4000);
     console.error("[TOUCH]", error);
     touchRuntime.enabled = false;
     setButtonsEnabled(false);

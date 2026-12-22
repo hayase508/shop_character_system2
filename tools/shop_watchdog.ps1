@@ -98,6 +98,7 @@ function Repair-ShopTunnel {
     $null = $probe.Handle
     if (!$probe.WaitForExit(12000)) {
         $probe.Kill()
+        $script:tunnelHealthy = $false
         Write-ShopLog 'SSH probe timeout'
         $script:tunnelFailures = 0
         return
@@ -115,8 +116,17 @@ function Repair-ShopTunnel {
     $script:tunnelFailures++
     if ($script:tunnelFailures -lt 3) { return }
     $forward = "-R 127.0.0.1:$($remote):127.0.0.1:8000 $destination"
-    $connections = Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" |
-        Where-Object { $_.CommandLine -and $_.CommandLine.EndsWith($forward) -and $_.CommandLine.Contains($key) }
+    $connections = @(Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" |
+        Where-Object {
+            $cmd = ([string]$_.CommandLine).Replace('"','').TrimEnd()
+            $cmd.Contains($key) -and ($cmd.EndsWith($forward) -or
+                $cmd.EndsWith("$forward exec python3 -u - $remote")) -and
+                $_.CreationDate -lt (Get-Date).AddSeconds(-25)
+        })
+    if (!$connections.Count) {
+        Write-ShopLog 'No stalled SSH child; manager retrying or connection just started'
+        return
+    }
     foreach ($connection in $connections) { Restart-ShopProcess $connection }
     $script:tunnelFailures = 0
 }

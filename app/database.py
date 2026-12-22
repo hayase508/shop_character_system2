@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import logging
 import math
-import sqlite3
+try:
+    import sqlite3
+except ModuleNotFoundError as exc:
+    if exc.name != "_sqlite3":
+        raise
+    import pysqlite3 as sqlite3
 import struct
 import uuid
 from contextlib import contextmanager
