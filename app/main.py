@@ -4,6 +4,7 @@ import asyncio
 import base64
 import csv
 import io
+import html
 import json
 import logging
 import threading
@@ -21,7 +22,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .camera import CameraWorker
 from .config import Settings, load_settings
 from .customer_service import CustomerService, build_greeting_message
+from .cup import CupMonitor
 from .database import Database
+from .media import delivery_urls, versioned_video
 from .question_service import (
     GeminiService,
     QuestionAnswerService,
@@ -62,6 +65,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         question_answers,
         voicevox,
     )
+
+    cup = CupMonitor(reception, lambda: display_language["value"], app_settings.cup_delay_seconds)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -218,6 +223,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         pass
             if camera:
                 await asyncio.to_thread(camera.stop)
+            await cup.close()
             await reception.close()
 
     app = FastAPI(
@@ -247,11 +253,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=app_settings.static_dir), name="static")
 
     @app.get("/", include_in_schema=False)
-    async def index() -> FileResponse:
+    async def index() -> Response:
         index_path = app_settings.static_dir / "index.html"
         if not index_path.exists():
             raise HTTPException(status_code=503, detail="Display page is not installed")
-        return FileResponse(index_path)
+        # Start the idle clip as the browser parses HTML, before /api/config.
+        page = await asyncio.to_thread(index_path.read_text, encoding="utf8")
+        idle = versioned_video(app_settings.static_dir, app_settings.idle_video_url)
+        page = page.replace("data-idle-source", f'src="{html.escape(idle.lstrip("/"))}"', 1)
+        return Response(page, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/touch", include_in_schema=False)
     async def touch_panel() -> FileResponse:
@@ -415,6 +425,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except OSError:
                 continue
         return {
+            "media": await asyncio.to_thread(delivery_urls, app_settings.static_dir),
             "camera_enabled": app_settings.camera_enabled,
             "videos": {
                 "idle": app_settings.idle_video_url,
@@ -469,6 +480,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/state")
     async def state() -> dict[str, Any]:
         return await reception.snapshot()
+
+    @app.post("/api/cup/present")
+    async def cup_present():
+        return await cup.update(True)
+
+    @app.post("/api/cup/absent")
+    async def cup_absent():
+        return await cup.update(False)
 
     @app.get("/api/touch/questions")
     async def touch_questions(
@@ -834,7 +853,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.method == "POST" and origin and origin.rstrip("/") not in allowed_origins:
             from fastapi.responses import JSONResponse
             return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        if (request.url.path.startswith("/static/optimized/")
+                and request.url.path.endswith((".webp", ".mp3", ".mp4"))
+                and response.status_code in (200, 206, 304)):
+            if request.url.path.endswith(".webp"):
+                response.headers["Content-Type"] = "image/webp"
+            response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+        elif (request.url.path.startswith("/static/videos/")
+              and request.url.path.endswith(".mp4") and request.query_params.get("rev")
+              and response.status_code in (200, 206, 304)):
+            response.headers["Cache-Control"] = "private, max-age=86400"
+        return response
 
     return app
 

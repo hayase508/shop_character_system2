@@ -1,0 +1,62 @@
+{
+  "images/checkout-machine.png": [
+    "c5d7e7a94cbe4feb89ba9378f967727113d618051740451174a8d960dd1b1610",
+    "checkout-machine-a67db3eaa2e39134.webp"
+  ],
+  "images/dining-cabins.jpg": [
+    "0755d53afc3d6c9c600c5c8ff35acf10eaf877716ecfbb136aea5119ff37edc1",
+    "dining-cabins-40f6c9f962ba677a.webp"
+  ],
+  "images/drink-station.jpg": [
+    "7f3628fc6c3421cfebeb5ac84198498a71e0336dce57954a85bb985b037c8b8d",
+    "drink-station-76a26874e4f370e1.webp"
+  ],
+  "images/revisit-benefit.png": [
+    "dfab059f0239072f120928d57e10104f5fa48fa117315b33978095afaec8ef08",
+    "revisit-benefit-210b80591eb44074.webp"
+  ],
+  "images/serving-table.png": [
+    "96ae0a1f973ec1e55d03445f1a921f19134be2b03e585dd6bf7c3fa1a91795bd",
+    "serving-table-969b9c384b051b9d.webp"
+  ],
+  "images/usage-guide.png": [
+    "934f4ab1973585f76d22bb6857062f5fbc2bb73fa43fad7e006e63aa40336f71",
+    "usage-guide-1fc19ca81964a2cb.webp"
+  ],
+  "audio/first-visit.wav": [
+    "647989e2020af4f3cac3c7bbc5d072e8b0365d1ded09d32c0fbaa8a69821a69a",
+    "first-visit-a843fa55cf51d768.mp3"
+  ],
+  "audio/returning.wav": [
+    "44ee63a2e73687892c49ad612760e0873b29434371530ac14233e25b224c3b16",
+    "returning-e13430b068d45be0.mp3"
+  ],
+  "audio/returning-discount.wav": [
+    "63018624a1ef7dff4f63284d29e314153352aea4078b8aa1d8f489e686727d04",
+    "returning-discount-acd8cc22479b6b1f.mp3"
+  ],
+  "audio/faq/assistance-prompt.wav": [
+    "7d9074c2d9606802f3881053cd3df30d4d5d9f0f2c8479264407975ee96b4da2",
+    "assistance-prompt-3c0b392b9820df6f.mp3"
+  ],
+  "audio/faq/payment-method.wav": [
+    "6337d457b5a160ef42eea1e62630316f8f9e44df06a7acb13a6e203e4eaf62ec",
+    "payment-method-f12b8ca4bf6afe7e.mp3"
+  ],
+  "audio/faq/meal-pricing.wav": [
+    "dafa31b9606883b387f3a29f6b4afebf5f969d3b90774e0a1e0543505aa2a5a8",
+    "meal-pricing-e68010fa0e006ed1.mp3"
+  ],
+  "audio/faq/set-meal.wav": [
+    "1fd1a8423f8d65611e5e190f9d230d6342cccc3635dd8f88aa66b4f7c719f0ab",
+    "set-meal-69530c994ceeda86.mp3"
+  ],
+  "audio/faq/drink-guide.wav": [
+    "6092ebe15bd5d86daf0b46e057b70443b8c741aad780e99792b6b37f5fb9fabf",
+    "drink-guide-16ce1ede39395bf9.mp3"
+  ],
+  "audio/faq/dining-area.wav": [
+    "cc74a3ee662bf9bff9a891392db0254922905d007e1411a182ee8e4df75ff280",
+    "dining-area-42effb332eadff8a.mp3"
+  ]
+}

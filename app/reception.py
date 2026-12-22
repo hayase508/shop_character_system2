@@ -282,6 +282,14 @@ class ReceptionController:
 
         return await self._start_touch_answer(question, question_id)
 
+    async def announce_cup(self, language: str) -> dict[str, Any]:
+        if not self.websocket_manager.display_ready():
+            raise QuestionConflictError("no display")
+        text = {"en": "Please take your cup.", "zh": "请取走您的杯子。", "ko": "컵을 가져가 주세요."}
+        prompt = TouchQuestion("cup-pickup", "", "cup-pickup", "sensor", "",
+                               language=language, answer_text=text.get(language))
+        return await self._start_touch_answer(prompt, uuid.uuid4().hex)
+
     async def _start_touch_answer(
         self,
         question: TouchQuestion,
@@ -686,7 +694,8 @@ class ReceptionController:
         await self.websocket_manager.broadcast(payload)
         return True
 
-    async def fail_question(self, session_id: str, question_id: str) -> bool:
+    async def fail_question(self, session_id: str, question_id: str, *,
+                            reason: str = "browser_error") -> bool:
         async with self._lock:
             try:
                 session = self._require_question_locked(session_id, question_id)
@@ -707,7 +716,10 @@ class ReceptionController:
                 self._state = self.READY
                 self._schedule_ready_timeout_locked(session.session_id)
                 payload = self._ready_payload(session)
-        logger.warning("[QUESTION] Browser reported a question error")
+        if reason == "cup_collected":
+            logger.info("[CUP] Collected, cancelling reminder")
+        else:
+            logger.warning("[QUESTION] Browser reported a question error")
         logger.info("[STATE] %s", payload["state"])
         await self.websocket_manager.broadcast(payload)
         return True

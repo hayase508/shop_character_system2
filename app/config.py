@@ -77,6 +77,7 @@ class Settings:
     question_input_mode: str = "touch"
     microphone_device_label: str = ""
     assistance_voice_enabled: bool = True
+    cup_delay_seconds: float = 5.0
     assistance_voice_cooldown_seconds: float = 20.0
     assistance_voice_start_threshold: float = 0.010
     assistance_voice_start_duration_ms: float = 200.0
@@ -138,7 +139,7 @@ class Settings:
                     "question_ready_timeout_seconds", "question_recording_max_seconds",
                     "question_session_timeout_seconds", "question_speaking_timeout_seconds",
                     "question_audio_max_bytes", "question_audio_bitrate",
-                    "assistance_voice_cooldown_seconds",
+                    "cup_delay_seconds", "assistance_voice_cooldown_seconds",
                     "assistance_voice_start_duration_ms",
                     "assistance_voice_calibration_ms",
                     "assistance_voice_noise_multiplier",
@@ -331,6 +332,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         assistance_voice_enabled=_as_bool(
             os.getenv("ASSISTANCE_VOICE_ENABLED"), True
         ),
+        cup_delay_seconds=float(os.getenv("CUP_DELAY_SECONDS", "5")),
         assistance_voice_cooldown_seconds=float(
             os.getenv("ASSISTANCE_VOICE_COOLDOWN_SECONDS", "20")
         ),

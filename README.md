@@ -80,9 +80,9 @@ Git、Python 3.10、EdgeまたはChrome、USBカメラを用意してくださ�
 
 本環境では、顔認証・カメラ・SQLite・音声処理をWindows PCで実行し、LinuxサーバーのApacheをHTTPS入口として使用します。WindowsからLinuxへSSHリバーストンネルを張り、ApacheがHTTPSとWebSocketをWindowsのFastAPIへ中継します。
 
-- 鬼店員画面: [https://www.48v.me/~mitsu.1714/ichigo-cafe/](https://www.48v.me/~mitsu.1714/ichigo-cafe/)
-- タッチパネル: [https://www.48v.me/~mitsu.1714/ichigo-cafe/touch](https://www.48v.me/~mitsu.1714/ichigo-cafe/touch)
-- 管理者画面: [https://www.48v.me/~mitsu.1714/ichigo-cafe/admin](https://www.48v.me/~mitsu.1714/ichigo-cafe/admin)
+- 鬼店員画面: [https://www.48v.me/~mitsu.1714/ichigou-cafe/](https://www.48v.me/~mitsu.1714/ichigou-cafe/)
+- タッチパネル: [https://www.48v.me/~mitsu.1714/ichigou-cafe/touch](https://www.48v.me/~mitsu.1714/ichigou-cafe/touch)
+- 管理者画面: [https://www.48v.me/~mitsu.1714/ichigou-cafe/admin](https://www.48v.me/~mitsu.1714/ichigou-cafe/admin)
 
 3画面はHTTP Basic認証で保護されています。利用者名は`ichigo`です。パスワードはREADMEやGitへ記録せず、管理者から別経路で共有してください。公開URLが動作するには、Windows PCが起動してインターネットへ接続され、`start_shop.bat`からFastAPIとSSHトンネルが動作している必要があります。Linux単独ではカメラ接客処理を実行しません。
 
@@ -95,7 +95,7 @@ HTTPS_TUNNEL_SSH_HOST=www.48v.me
 HTTPS_TUNNEL_SSH_USER=mitsu.1714
 HTTPS_TUNNEL_REMOTE_PORT=8766
 HTTPS_TUNNEL_SSH_KEY=%USERPROFILE%\.ssh\ichigo_cafe_deploy_ed25519
-HTTPS_PUBLIC_URL=https://www.48v.me/~mitsu.1714/ichigo-cafe/
+HTTPS_PUBLIC_URL=https://www.48v.me/~mitsu.1714/ichigou-cafe/
 ```
 
 Basic認証のパスワードを変更する場合は、WinSCPで`mitsu.1714@www.48v.me`へ接続し、上部メニューの「コマンド」→「ターミナルを開く」から次を実行します。新しいパスワードを2回入力してください。
@@ -388,7 +388,7 @@ python -m tools.check_camera --seconds 10 --index 0
 
 1. 店舗PCで `start_shop.bat` を実行し、サーバーとSSHトンネルを稼働させておきます。`.env` は `CAMERA_ENABLED=true` にします。既に起動している場合は再実行不要です。
 2. 元の鬼店員画面で接客を開始済みなら、その画面を閉じます。タッチパネルは開いたままで構いません。
-3. 別のPCのChromeまたはEdgeで [ブラウザカメラ用の鬼店員画面](https://www.48v.me/~mitsu.1714/ichigo-cafe/?camera=browser) にログインします。
+3. 別のPCのChromeまたはEdgeで [ブラウザカメラ用の鬼店員画面](https://www.48v.me/~mitsu.1714/ichigou-cafe/?camera=browser) にログインします。
 4. 「接客を開始」を押し、カメラの使用を許可します。使用するカメラはブラウザのサイト設定で選びます。カメラが使えない場合は権限や他アプリの使用状況を確認し、「カメラを確認・再試行」を押します。
 5. 接客画面は前面に表示します。タッチパネルは別端末または別ウィンドウで開きます。接客担当は同時に1画面です。
 6. 従来のカメラに戻すには専用画面を閉じ、末尾の `?camera=browser` がない通常URLで接客を開始します。
@@ -397,8 +397,8 @@ python -m tools.check_camera --seconds 10 --index 0
 
 ## メインPC停止時の予備サイト
 
-- [予備の鬼店員](https://www.48v.me/~mitsu.1714/ichigo-cafe/standby/) で通常の接客用アカウントを使い「接客を開始」を押します。
-- [予備のタッチパネル](https://www.48v.me/~mitsu.1714/ichigo-cafe/standby/touch) を別画面で開きます。通常版とは別の接続先です。切り替えるときは両方の画面を切り替えてください。
+- [予備の鬼店員](https://www.48v.me/~mitsu.1714/ichigou-cafe/standby/) で通常の接客用アカウントを使い「接客を開始」を押します。
+- [予備のタッチパネル](https://www.48v.me/~mitsu.1714/ichigou-cafe/standby/touch) を別画面で開きます。通常版とは別の接続先です。切り替えるときは両方の画面を切り替えてください。
 - インターネットと公開サーバーが必要です。タッチ案内・録音済み日本語音声・多言語表示・マイクによる呼びかけが利用できます。カメラ、顔照合、来店登録、個別の割引判定、デバッグは無効です。料金についての一般案内は利用できます。
 - 通常版の復帰後は予備画面を閉じ、通常の2画面を開き直します。予備での利用は来店回数に加算されません。
 
@@ -407,3 +407,15 @@ python -m tools.check_camera --seconds 10 --index 0
 設置先は `~/shop_character_system2/standby` です。専用のPython仮想環境と `requirements-standby.txt` を使います。予備アプリは `127.0.0.1:18766` で待ち受け、Apacheで認証とHTTPSを処理します。トンネルの8766番は通常版専用です。
 cronで毎分 `bash ~/shop_character_system2/standby/tools/start_standby.sh` を実行し、flockで二重起動を防ぎます。プロセス終了時は次の実行で起動します。ログは `private/standby.log` にあります。運用停止時はまず該当のcron行を外してください。
 通常版を更新しても予備には自動反映されません。更新対象はappのPythonファイル、接客とタッチ用HTML・CSS・JS、接客用画像・音声・使用動画です。店舗の.env、鍵、DBをコピーしないでください。
+
+## 動画・音声・画像の読み込み
+
+配信用ファイルと対応表は `static/optimized/` にあります。元の動画・画像・WAVはそのまま残してください。初回表示で待機動画を優先し、振り向き中に音声を読み込みます。配信用ファイルの内容に応じてURLが変わります。元の素材を差し替えたら接客画面を再読み込みしてください。対応表とファイルが一致しない場合は元の素材を使います。
+
+素材の更新後、FFmpegが使えるPCでプロジェクトのルートから `python tools/build_media.py` を実行すると、配信用コピーを作り直せます。起動時にFFmpegは不要です。動画はサイズが減る場合だけ配信用コピーを作ります。予備版には元の素材と一緒に `static/optimized/`、`app/media.py`、対応する画面とサーバーコードも反映してください。
+
+## カップ受け取り通知（通常版）
+
+取り出し口にカップが出たら `POST https://www.48v.me/~mitsu.1714/ichigou-cafe/api/cup/present`、取り出したら `POST https://www.48v.me/~mitsu.1714/ichigou-cafe/api/cup/absent` を送ります。本文は不要です。HTTPSは管理者用Basic認証の対象です。認証情報はURLに含めず、信頼できる制御端末から送信してください。店舗PC内の制御プログラムからは `http://127.0.0.1:8000/api/cup/present` と `http://127.0.0.1:8000/api/cup/absent` を使えます。
+
+センサー1台用です。接客画面の「接客を開始」を押してください。カップありから5秒後（.envのCUP_DELAY_SECONDS）に一度だけ「カップをお取りください。」と案内します。案内中や画面未接続時は最大60秒待機し、なしで取り消します。通知は順番に送信し、失敗時や再起動後は現在の状態を再送してください。連続する同一状態は再発話しません。応答のchangedは状態変化、display_readyは接客画面の接続状態です。予備版は対象外です。

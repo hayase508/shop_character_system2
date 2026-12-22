@@ -58,14 +58,14 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const event = { type: "customer_detected", greeting_id: "g1", customer_type: "new", message: "こんにちは。ごゆっくり。" };
 
 test("HTTPS subpath prefixes API, WebSocket and asset URLs", async () => {
-  const { run } = setup("/~mitsu.1714/ichigo-cafe/");
+  const { run } = setup("/~mitsu.1714/ichigou-cafe/");
   await flush();
-  assert.equal(run("APP_BASE_PATH"), "/~mitsu.1714/ichigo-cafe");
-  assert.equal(run('appPath("/api/config")'), "/~mitsu.1714/ichigo-cafe/api/config");
+  assert.equal(run("APP_BASE_PATH"), "/~mitsu.1714/ichigou-cafe");
+  assert.equal(run('appPath("/api/config")'), "/~mitsu.1714/ichigou-cafe/api/config");
   assert.equal(run('appResourceUrl("/static/videos/idle.mp4")'),
-    "/~mitsu.1714/ichigo-cafe/static/videos/idle.mp4");
+    "/~mitsu.1714/ichigou-cafe/static/videos/idle.mp4");
   assert.equal(run("runtime.socket.url"),
-    "ws://localhost/~mitsu.1714/ichigo-cafe/ws");
+    "ws://localhost/~mitsu.1714/ichigou-cafe/ws");
 });
 
 test("microphone constraints can pin a preferred USB input", async () => {
@@ -556,4 +556,35 @@ test("previous display retries after an old connection temporarily owns the slot
   assert.equal(run("runtime.socket.sent[0].type"), "display_ready");
   run('handleServerMessage({type:"display_role", active:true})');
   assert.equal(run("runtime.displayActive && !tasks.has(3000)"), true);
+});
+
+test("compressed greeting loads during the intro, then falls back to WAV on error", async () => {
+  const { run, get } = setup("/standby/");
+  await flush();
+  run('runtime.displayActive=true;runtime.config.audio={new:"/static/audio/a.wav"}; runtime.config.media={"/static/audio/a.wav":"/static/optimized/a.mp3"}');
+  run("handleServerMessage(" + JSON.stringify(event) + ")");
+  const audio = get("greetingAudio");
+  assert.equal(audio.src, "/standby/static/optimized/a.mp3");
+  assert.equal(audio.playCount, 0);
+  get("characterVideo").dispatchEvent(new Event("ended"));
+  await flush();
+  assert.equal(audio.playCount, 1);
+  audio.dispatchEvent(new Event("error"));
+  await flush();
+  assert.equal(audio.src, "/standby/static/audio/a.wav");
+  audio.dispatchEvent(new Event("ended"));
+  await flush();
+});
+
+test("dialogue hides headings and retains the touch prompt in the body", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "../static/index.html"), "utf8");
+  assert.match(html, /id="dialogueTitle" hidden/);
+  const { run, get } = setup();
+  await flush();
+  run('runtime.config.questions = {input_mode:"touch"}');
+  for (const lang of ["ja","en","zh","ko"]) {
+    run('runtime.displayLanguage = "' + lang + '"; renderReadyText()');
+    assert.equal(get("dialogueMessage").textContent, run("currentDisplayText().touchTitle"));
+    assert.equal(get("dialogueTitle").textContent, "");
+  }
 });

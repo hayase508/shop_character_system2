@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 LOCAL_VOICE_LINES: dict[str, str] = {
+    "cup-pickup": "カップをお取りください。",
     "assistance-prompt": (
         "何かお困りでしょうか？"
         "タッチパネルから私に質問してくださいね。"

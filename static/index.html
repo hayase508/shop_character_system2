@@ -31,7 +31,7 @@
         <div class="character-halo" aria-hidden="true"></div>
         <figure class="menu-board" id="menuBoard" hidden>
           <img
-            data-guide-src="static/images/usage-guide.png?v=20261008-2"
+            data-guide-src="static/images/usage-guide.png?v=934f4ab1973585f7"
             id="usageGuideImage"
             alt="お店の利用方法。豚汁・たまご・ご飯のお代わり自由、飲み物、再来店特典、セルフ配膳のご案内"
           />
@@ -41,7 +41,7 @@
             <span class="oni-symbol">鬼</span>
           </div>
           <video
-            id="characterVideo"
+            id="characterVideo" data-idle-source
             class="character-video"
             autoplay
             muted
@@ -61,7 +61,7 @@
       <section class="dialogue-panel" aria-live="polite" aria-atomic="true">
         <span class="dialogue-seal" aria-hidden="true">福</span>
         <p class="dialogue-kicker" id="dialogueKicker">お客様をお待ちしています</p>
-        <h1 id="dialogueTitle">いらっしゃいませ</h1>
+        <h1 id="dialogueTitle" hidden></h1>
         <p class="question-text" id="questionText" hidden></p>
         <p id="dialogueMessage">カメラの前で少しお待ちください</p>
       </section>
@@ -76,6 +76,6 @@
     </main>
 
   <script src="static/connection.js?v=recovery1" defer></script>
-  <script src="static/script.js?v=recovery1" defer></script>
+  <script src="static/script.js?v=body-only1" defer></script>
   </body>
 </html>

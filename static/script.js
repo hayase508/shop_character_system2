@@ -416,11 +416,13 @@ async function beginGreeting(payload) {
   if (showMenu) {
     const image = elements.usageGuideImage;
     const guideSource = image.getAttribute("data-guide-src");
-    if (guideSource && image.getAttribute("src") !== guideSource) image.src = guideSource;
+    if (guideSource) setGuideImage(image, "/" + guideSource);
   }
   elements.menuBoard.hidden = !showMenu;
   elements.checkoutBoard.hidden = true;
   showQuestionText("");
+  elements.message.textContent = "";
+  prepareAudio(greetingAudioUrl(payload));
   const display = currentDisplayText();
   elements.kicker.textContent = isNewCustomer ? display.newKicker : display.returningKicker;
   elements.title.textContent = isNewCustomer ? display.newTitle : display.returningTitle;
@@ -482,7 +484,8 @@ function playRecordedAudio(url, signal, cues = [], relative = false) {
     };
     const ended = () => finish(true);
     const failed = () => {
-      console.warn("[AUDIO] 録音音声を再生できません。音声合成へ切り替えます");
+      if (done) return;
+      console.warn("[AUDIO] 録音音声を再生できません。");
       audio.pause();
       finish(false);
     };
@@ -493,7 +496,7 @@ function playRecordedAudio(url, signal, cues = [], relative = false) {
     audio.addEventListener("timeupdate", updateSubtitle);
     signal.addEventListener("abort", aborted, { once: true });
     try {
-      if (audio.getAttribute("src") !== url) {
+      if (audio.error || audio.getAttribute("src") !== url) {
         audio.src = url;
         audio.load();
       }
@@ -568,19 +571,58 @@ function localizedGreetingText(cueKey, fallback) {
   return greetingSubtitleTranslations[runtime.displayLanguage]?.[cueKey]?.join(" ") || fallback;
 }
 
-async function playGreetingVoice(payload, signal) {
+function deliveryUrl(url) {
+  const path = url?.split("?")[0];
+  const optimized = runtime.config?.media?.[path];
+  return optimized ? appResourceUrl(optimized) : appResourceUrl(url);
+}
+
+function setGuideImage(image, url) {
+  const preferred = deliveryUrl(url);
+  const original = appResourceUrl(url);
+  image.onerror = preferred === original ? null : () => {
+    image.onerror = null;
+    image.src = original;
+  };
+  if (image.getAttribute("src") !== preferred) image.src = preferred;
+}
+
+function prepareAudio(url) {
+  if (!url || !url.startsWith("/")) return;
+  const preferred = deliveryUrl(url);
+  const audio = elements.greetingAudio;
+  if (preferred !== appResourceUrl(url) && audio.getAttribute("src") !== preferred) {
+    audio.src = preferred;
+    audio.load();
+  }
+}
+
+async function playDeliveredAudio(url, signal, cues, relative = false) {
+  const preferred = deliveryUrl(url);
+  if (await playRecordedAudio(preferred, signal, cues, relative)) return true;
+  if (signal.aborted || preferred === appResourceUrl(url)) return false;
+  return playRecordedAudio(appResourceUrl(url), signal, cues, relative);
+}
+
+function greetingAudioUrl(payload) {
   const audioConfig = runtime.config.audio || {};
   const configuredUrl = payload.customer_type === "returning" && payload.discount_eligible
     ? (audioConfig.returning_discount || audioConfig.returning)
     : audioConfig[payload.customer_type];
-  const recordedUrl = withAssetVersion(configuredUrl, runtime.config.audio_asset_version);
+  return configuredUrl;
+}
+
+async function playGreetingVoice(payload, signal) {
+  const configuredUrl = greetingAudioUrl(payload);
+  const recordedUrl = runtime.config.media?.[configuredUrl] ? configuredUrl
+    : withAssetVersion(configuredUrl, runtime.config.audio_asset_version);
   const cueKey = payload.customer_type === "returning" && payload.discount_eligible
     ? "returning_discount"
     : payload.customer_type;
   if (recordedUrl) {
     window.speechSynthesis?.cancel();
     elements.message.textContent = localizedGreetingText(cueKey, payload.message);
-    const played = await playRecordedAudio(
+    const played = await playDeliveredAudio(
       recordedUrl,
       signal,
       localizedGreetingCues(cueKey, runtime.subtitleCues[cueKey] || []),
@@ -604,8 +646,10 @@ function withAssetVersion(url, version) {
 const preloadedVideoUrls = new Map();
 function setVideoSource(url) {
   if (!url) { markVideoError(true); return; }
-  const resourceUrl = preloadedVideoUrls.get(url) || appResourceUrl(url);
-  if (elements.video.error || elements.video.getAttribute("src") !== resourceUrl) {
+  const resourceUrl = preloadedVideoUrls.get(url) || deliveryUrl(url);
+  const current = elements.video.getAttribute("src");
+  if (elements.video.error || (current !== resourceUrl &&
+      !(current?.startsWith("static/") && appPath("/" + current) === resourceUrl))) {
     elements.video.src = resourceUrl;
     elements.video.load();
   }
@@ -619,7 +663,8 @@ async function preloadCharacterVideos(videos = {}) {
     videos.returning,
   ].filter(url => typeof url === "string" && url.startsWith("/static/videos/")))];
   await Promise.allSettled(urls.map(async url => {
-    const response = await fetch(appResourceUrl(url), { cache: "force-cache" });
+    if (url === videos.idle || preloadedVideoUrls.has(url)) return;
+    const response = await fetch(deliveryUrl(url), { priority: "low", signal: kioskTimeout() });
     if (!response.ok) throw new Error(`Video preload failed: ${response.status}`);
     preloadedVideoUrls.set(url, URL.createObjectURL(await response.blob()));
   }));
@@ -1226,8 +1271,8 @@ function renderReadyText() {
   const touchEnabled = ["touch", "both"].includes(inputMode);
   elements.kicker.textContent = text.readyKicker;
   if (touchEnabled) {
-    elements.title.textContent = text.touchTitle;
-    elements.message.textContent = "";
+    elements.title.textContent = "";
+    elements.message.textContent = text.touchTitle;
   } else {
     elements.title.textContent = text.askTitle;
     elements.message.textContent = text.askMessage;
@@ -1495,7 +1540,7 @@ async function playQuestionAnswer(payload) {
   elements.menuBoard.hidden = true;
   elements.checkoutBoard.hidden = !displayImageUrl;
   if (displayImageUrl) {
-    elements.checkoutImage.src = appResourceUrl(isPricingPoster ? displayImageUrl + "?v=dfab059f" : displayImageUrl);
+    setGuideImage(elements.checkoutImage, isPricingPoster ? displayImageUrl + "?v=dfab059f" : displayImageUrl);
     elements.checkoutImage.alt = typeof payload.display_image_alt === "string"
       ? payload.display_image_alt
       : "ご案内画像";
@@ -1505,7 +1550,8 @@ async function playQuestionAnswer(payload) {
   } else {
     delete document.body.dataset.answerImage;
   }
-  const audioUrl = (payload.audio_url ? appResourceUrl(payload.audio_url) : null) || (payload.audio_base64
+  prepareAudio(payload.audio_url);
+  const audioUrl = payload.audio_url || (payload.audio_base64
     ? `data:${payload.audio_mime_type || "audio/wav"};base64,${payload.audio_base64}`
     : null);
   let watchdog;
@@ -1612,7 +1658,7 @@ async function playAnswerVoice(audioUrl, spokenAnswer, displayAnswer, signal) {
     offset += text.length / (total || 1);
     return { text, start, end: offset };
   });
-  if (audioUrl && await playRecordedAudio(audioUrl, signal, cues, true)) return;
+  if (audioUrl && await playDeliveredAudio(audioUrl, signal, cues, true)) return;
   if (signal.aborted) return;
   if (pages.length === 1) {
     await speak(spokenAnswer, signal, "ja", displayAnswer);
@@ -1831,9 +1877,13 @@ async function initialize() {
     const response = await fetch(appPath("/api/config"), { cache: "no-store", signal: kioskTimeout() });
     if (!response.ok) throw new Error("Configuration request failed");
     runtime.config = await response.json();
-    void preloadCharacterVideos(runtime.config.videos);
-    runtime.subtitleCues = await loadSubtitleCues(runtime.config.subtitle_cues);
+    // Start the idle clip before any background work. The display can connect
+    // without waiting for the three independent subtitle files.
+    const warmVideos = () => void preloadCharacterVideos(runtime.config.videos);
+    if (elements.video.readyState >= 3) warmVideos();
+    else elements.video.addEventListener("canplay", warmVideos, { once: true });
     returnToIdle();
+    void loadSubtitleCues(runtime.config.subtitle_cues).then(cues => { runtime.subtitleCues = cues; });
     connectWebSocket();
     elements.audioButton.disabled = false;
   } catch (error) {
